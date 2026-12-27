@@ -3,4 +3,5 @@
     <string name="app_name">Octavia Remote</string>
     <string name="share_target_label">Invia a Octavia</string>
     <string name="tile_label">Octavia Z.O.N.E.</string>
+    <string name="pilot_service_description">Consente a Octavia Remote di eseguire azioni UI opt-in sullo schermo (click, scroll, lettura testo) su comando esplicito.</string>
 </resources>

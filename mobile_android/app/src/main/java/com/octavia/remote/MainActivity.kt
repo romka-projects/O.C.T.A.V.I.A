@@ -1,6 +1,8 @@
 package com.octavia.remote
 
+import android.content.Intent
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -86,6 +88,10 @@ class MainActivity : ComponentActivity() {
                     onClearNotifications = viewModel::clearNotifications,
                     onToggleChatVisibility = viewModel::toggleChatVisibility,
                     onResolveApproval = viewModel::resolveApproval,
+                    onTogglePilotMode = viewModel::togglePilotMode,
+                    onOpenAccessibilitySettings = {
+                        startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                    },
                     onBannerDismissed = viewModel::dismissBanner
                 )
             }
@@ -95,6 +101,11 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         viewModel.startDiscovery()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        viewModel.refreshPilotStatus()
     }
 
     override fun onStop() {
@@ -126,6 +137,8 @@ private fun OctaviaRemoteHudScreen(
     onClearNotifications: () -> Unit,
     onToggleChatVisibility: () -> Unit,
     onResolveApproval: (String, Boolean) -> Unit,
+    onTogglePilotMode: () -> Unit,
+    onOpenAccessibilitySettings: () -> Unit,
     onBannerDismissed: () -> Unit
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
@@ -149,7 +162,11 @@ private fun OctaviaRemoteHudScreen(
             onDismiss = {
                 showRemoteSettings = false
                 onClearHealthResult()
-            }
+            },
+            isPilotEnabled = state.isPilotEnabled,
+            isPilotServiceActive = state.isPilotServiceActive,
+            onTogglePilotMode = onTogglePilotMode,
+            onOpenAccessibilitySettings = onOpenAccessibilitySettings
         )
     }
 

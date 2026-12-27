@@ -90,6 +90,13 @@ class AuthRepository(context: Context) {
         securePrefs.edit().putBoolean(KEY_NOTIF_COLLAPSED, collapsed).apply()
     }
 
+    fun isPilotEnabled(): Boolean =
+        securePrefs.getBoolean(KEY_PILOT_ENABLED, false)
+
+    fun savePilotEnabled(enabled: Boolean) {
+        securePrefs.edit().putBoolean(KEY_PILOT_ENABLED, enabled).apply()
+    }
+
     // ── Ultimo server LAN locale noto ───────────────────────────────────────
 
     fun saveLastServer(server: DiscoveredServer, wifiSsid: String? = null) {
@@ -319,6 +326,7 @@ class AuthRepository(context: Context) {
         private const val KEY_LEGACY_REMOTE_URL = "remote_host_url"
         private const val KEY_CHAT_VISIBLE = "chat_visible"
         private const val KEY_NOTIF_COLLAPSED = "notifications_collapsed"
+        private const val KEY_PILOT_ENABLED = "pilot_enabled"
         private const val DEFAULT_PORT = 8000
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 

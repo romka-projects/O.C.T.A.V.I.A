@@ -58,6 +58,20 @@
                 android:name="android.service.quicksettings.ACTIVE_TILE"
                 android:value="false" />
         </service>
+
+        <!-- Pilot Mode: Servizio di Accessibilità opt-in -->
+        <service
+            android:name=".pilot.PilotService"
+            android:exported="true"
+            android:label="Octavia Pilot Mode"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/pilot_service_config" />
+        </service>
     </application>
 
 </manifest>

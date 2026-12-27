@@ -16,6 +16,7 @@ import com.octavia.remote.network.PendingApproval
 import com.octavia.remote.network.TelemetryData
 import com.octavia.remote.network.UnauthorizedException
 import com.octavia.remote.network.ZoneState
+import com.octavia.remote.pilot.PilotService
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -46,6 +47,8 @@ data class OctaviaUiState(
     val selectedFeedTab: FeedTab = FeedTab.DIALOGO,
     val isNotificationsCollapsed: Boolean = false,
     val isChatVisible: Boolean = true,
+    val isPilotEnabled: Boolean = false,
+    val isPilotServiceActive: Boolean = false,
     val chatMessages: List<ChatMessageItem> = emptyList(),
     val notifications: List<NotificationItem> = emptyList(),
     val pendingApprovals: List<PendingApproval> = emptyList(),
@@ -70,7 +73,9 @@ class OctaviaViewModel(application: Application) : AndroidViewModel(application)
             tailscaleUrl = authRepo.getTailscaleUrl(),
             isPaired = authRepo.hasDeviceToken(),
             isNotificationsCollapsed = authRepo.isNotificationsCollapsed(),
-            isChatVisible = authRepo.isChatVisible()
+            isChatVisible = authRepo.isChatVisible(),
+            isPilotEnabled = authRepo.isPilotEnabled(),
+            isPilotServiceActive = PilotService.isEnabled
         )
     )
     val uiState: StateFlow<OctaviaUiState> = _uiState.asStateFlow()
@@ -257,6 +262,30 @@ class OctaviaViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun togglePilotMode() {
+        _uiState.update { state ->
+            val nextEnabled = !state.isPilotEnabled
+            authRepo.savePilotEnabled(nextEnabled)
+            state.copy(
+                isPilotEnabled = nextEnabled,
+                isPilotServiceActive = PilotService.isEnabled
+            )
+        }
+        val active = PilotService.isEnabled
+        val enabled = _uiState.value.isPilotEnabled
+        showBanner(
+            when {
+                enabled && active -> "Pilot Mode attivato."
+                enabled && !active -> "Pilot Mode attivo: abilita il servizio in Impostazioni Accessibilità."
+                else -> "Pilot Mode disattivato."
+            }
+        )
+    }
+
+    fun refreshPilotStatus() {
+        _uiState.update { it.copy(isPilotServiceActive = PilotService.isEnabled) }
+    }
+
     fun selectFeedTab(tab: FeedTab) {
         _uiState.update { state ->
             state.copy(
@@ -427,6 +456,35 @@ class OctaviaViewModel(application: Application) : AndroidViewModel(application)
                                     pendingApprovals = state.pendingApprovals.filterNot { it.request_id == reqId }
                                 )
                             }
+                        }
+                        return
+                    }
+                    if (type == "pilot_action") {
+                        val actionId = obj.optString("action_id", "")
+                        val pilotAction = obj.optString("action", "").trim()
+                        val target = obj.optString("target", "").trim()
+                        viewModelScope.launch {
+                            val svc = PilotService.instance
+                            val allowed = _uiState.value.isPilotEnabled && svc != null
+                            val (ok, output) = if (!allowed) {
+                                false to if (!_uiState.value.isPilotEnabled) {
+                                    "Pilot Mode disattivato sull'app Android."
+                                } else {
+                                    "Servizio di Accessibilità PilotService non abilitato su Android."
+                                }
+                            } else {
+                                runCatching { svc!!.executeAction(pilotAction, target) }
+                                    .getOrElse { err -> false to "Errore Pilot: ${err.message}" }
+                            }
+                            val reply = JSONObject().apply {
+                                put("type", "pilot_result")
+                                put("action_id", actionId)
+                                put("action", pilotAction)
+                                put("ok", ok)
+                                put("output", output)
+                            }
+                            webSocket.send(reply.toString())
+                            _uiState.update { it.copy(isPilotServiceActive = PilotService.isEnabled) }
                         }
                         return
                     }

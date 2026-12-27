@@ -47,7 +47,11 @@ fun RemoteSettingsDialog(
     isTesting: Boolean,
     lastTestResult: HealthCheckResult?,
     onTestAndReconnect: (tailscaleUrl: String, mode: ConnectionMode) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    isPilotEnabled: Boolean = false,
+    isPilotServiceActive: Boolean = false,
+    onTogglePilotMode: () -> Unit = {},
+    onOpenAccessibilitySettings: () -> Unit = {}
 ) {
     var urlInput by rememberSaveable(currentTailscaleUrl) { mutableStateOf(currentTailscaleUrl) }
     var selectedMode by rememberSaveable(currentMode) { mutableStateOf(currentMode) }
@@ -196,6 +200,52 @@ fun RemoteSettingsDialog(
                     style = MaterialTheme.typography.labelMedium,
                     color = OctaviaTextPrimary
                 )
+            }
+
+            val pilotBadgeText = when {
+                isPilotEnabled && isPilotServiceActive -> "ATTIVO"
+                isPilotEnabled && !isPilotServiceActive -> "ACCESSIBILITÀ OFF"
+                else -> "DISATTIVO"
+            }
+            val pilotBadgeColor = when {
+                isPilotEnabled && isPilotServiceActive -> OctaviaEmerald
+                isPilotEnabled && !isPilotServiceActive -> OctaviaAmberBright
+                else -> OctaviaTextDim
+            }
+
+            OctaviaSectionHeader(
+                title = "Pilot Mode (Accessibilità)",
+                badgeText = pilotBadgeText,
+                badgeColor = pilotBadgeColor
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OctaviaChamferedButton(
+                    onClick = onTogglePilotMode,
+                    accent = if (isPilotEnabled) HudButtonAccent.CYAN else HudButtonAccent.NEUTRAL,
+                    minHeight = 40.dp,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        text = if (isPilotEnabled) "DISATTIVA PILOT" else "ATTIVA PILOT",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isPilotEnabled) OctaviaCyan else OctaviaTextDim
+                    )
+                }
+                OctaviaChamferedButton(
+                    onClick = onOpenAccessibilitySettings,
+                    accent = HudButtonAccent.AMBER,
+                    minHeight = 40.dp,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        text = "ACCESSIBILITÀ",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = OctaviaAmberBright
+                    )
+                }
             }
 
             Row(

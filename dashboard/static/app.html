@@ -415,6 +415,42 @@
     .btn-wake.show { display: inline-flex; align-items: center; justify-content: center; }
     .btn-wake:hover { background: rgba(74, 38, 10, 0.95); color: #fff; }
 
+    /* Selettore rapido Persona nell'header HUD */
+    .persona-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 9px;
+      background: rgba(5, 13, 21, 0.9);
+      border: 1px solid var(--cyan-border);
+      clip-path: polygon(5px 0, calc(100% - 5px) 0, 100% 5px, 100% calc(100% - 5px), calc(100% - 5px) 100%, 5px 100%, 0 calc(100% - 5px), 0 5px);
+    }
+    .persona-lbl {
+      font-family: var(--font-hud);
+      font-size: 9.5px;
+      font-weight: 700;
+      letter-spacing: 0.9px;
+      color: var(--cyan-muted);
+      user-select: none;
+    }
+    .persona-select {
+      background: transparent;
+      color: var(--cyan);
+      border: none;
+      outline: none;
+      font-family: var(--font-hud);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.6px;
+      text-transform: uppercase;
+      cursor: pointer;
+      padding: 1px 2px;
+    }
+    .persona-select option {
+      background: #040a11;
+      color: var(--text-bright);
+    }
+
     /* ═══════════════════════════════════════════════════════════
        BARRA NAVIGAZIONE SEZIONI (Controllo Remoto / Chat & Voce)
        ═══════════════════════════════════════════════════════════ */
@@ -1662,6 +1698,8 @@
       .pill { padding: 5px 8px; font-size: 9.5px; }
       .signal-pill { padding: 4px 8px; gap: 6px; }
       .sig-lbl { display: none; }
+      .persona-lbl { display: none; }
+      .persona-pill { padding: 4px 7px; }
       .remote-actions { grid-template-columns: 1fr; }
       .zone-presets { grid-template-columns: repeat(4, 1fr); }
       .zone-custom-inp { grid-column: 1 / -1; }
@@ -1737,6 +1775,14 @@
             <span class="lat-val" id="lat-val">-- ms</span>
             <span class="sig-lbl" id="sig-lbl">SYNC</span>
           </div>
+        </div>
+
+        <!-- Selettore rapido Persona HUD -->
+        <div class="persona-pill" title="Cambia il profilo/personalità attiva di O.C.T.A.V.I.A.">
+          <label for="persona-select" class="persona-lbl">PERSONA</label>
+          <select id="persona-select" class="persona-select" onchange="switchPersona(this.value)">
+            <option value="octavia">octavia</option>
+          </select>
         </div>
 
         <button type="button" class="btn-wake" id="wake" onclick="doWake()">⚡ ATTIVA</button>
@@ -2451,6 +2497,10 @@
         if (m.type === 'notifications_cleared') {
           _cmdLogs.length = 0;
           _renderCommandLog();
+        }
+        if (m.type === 'persona_changed' && m.active) {
+          const sel = document.getElementById('persona-select');
+          if (sel) sel.value = m.active;
         }
       };
     }
@@ -3421,6 +3471,52 @@
       }
     }
 
+    // ── Selettore Rapido Persona ─────────────────────────────────────────────
+    async function loadPersonas() {
+      const select = document.getElementById('persona-select');
+      if (!select) return;
+      try {
+        const resp = await _authFetch('/api/personas');
+        if (!resp.ok) return;
+        const data = await resp.json();
+        const available = Array.isArray(data.available) ? data.available : [];
+        if (!available.length) return;
+        select.innerHTML = available.map(name => {
+          const safe = esc(name);
+          const sel = name === data.active ? ' selected' : '';
+          return `<option value="${safe}"${sel}>${safe}</option>`;
+        }).join('');
+        if (data.active) select.value = data.active;
+      } catch (err) {
+        console.error('[Persona] Errore caricamento:', err);
+      }
+    }
+
+    async function switchPersona(name) {
+      if (!name) return;
+      try {
+        const resp = await _authFetch('/api/personas/active', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name }),
+        });
+        if (!resp.ok) {
+          console.error('[Persona] Switch rifiutato:', await resp.text());
+          toast('Cambio persona non riuscito');
+          await loadPersonas();
+          return;
+        }
+        const data = await resp.json();
+        const active = data.active || name;
+        toast(`Persona attiva: ${active.toUpperCase()}`);
+        pushCommandLog('cmd', 'PERSONA', `Profilo attivo: ${active}`, 'ok', 'ATTIVA');
+      } catch (err) {
+        console.error('[Persona] Errore cambio persona:', err);
+        toast('Errore di rete nel cambio persona');
+        await loadPersonas();
+      }
+    }
+
     // ── Inizializzazione Dati Live all'avvio ─────────────────────────────────
     setTimeout(() => {
       _measureLatency();
@@ -3428,6 +3524,7 @@
       _checkInitialMusicState();
       _fetchZoneState();
       _loadServerNotifications();
+      loadPersonas();
     }, 350);
   </script>
 </body>

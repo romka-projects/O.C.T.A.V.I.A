@@ -1972,6 +1972,64 @@ class DashboardServer:
             status_code = 200 if res.get("ok") else 503
             return JSONResponse(res, status_code=status_code)
 
+        @app.get("/api/personas")
+        async def get_personas_ep(req: Request):
+            """Restituisce la persona attiva e l'elenco delle personas disponibili in config/personas/."""
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from core.persona_loader import persona_loader
+
+            return JSONResponse({
+                "ok": True,
+                "active": persona_loader.active_persona,
+                "available": persona_loader.list_personas(),
+            })
+
+        @app.post("/api/personas/active")
+        async def set_active_persona_ep(req: Request):
+            """Cambia la persona attiva tra i profili presenti in config/personas/."""
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            try:
+                body = await req.json()
+            except Exception:
+                return JSONResponse({"ok": False, "error": "Payload JSON non valido"}, status_code=400)
+
+            name = str(body.get("name") or "").strip()
+            if not name:
+                return JSONResponse({"ok": False, "error": "Campo 'name' obbligatorio"}, status_code=400)
+
+            from core.persona_loader import persona_loader
+
+            ok = persona_loader.set_persona(name)
+            if not ok:
+                return JSONResponse(
+                    {
+                        "ok": False,
+                        "detail": f"Persona '{name}' non trovata in config/personas/",
+                        "error": f"Persona '{name}' non trovata in config/personas/",
+                        "available": persona_loader.list_personas(),
+                    },
+                    status_code=404,
+                )
+
+            try:
+                from memory.config_manager import save_active_persona
+                save_active_persona(persona_loader.active_persona)
+            except Exception:
+                pass
+
+            asyncio.create_task(self.broadcast({
+                "type": "persona_changed",
+                "active": persona_loader.active_persona,
+            }))
+            return JSONResponse({
+                "ok": True,
+                "status": "ok",
+                "active": persona_loader.active_persona,
+                "available": persona_loader.list_personas(),
+            })
+
         return app
 
     # ── serve ─────────────────────────────────────────────────────────────

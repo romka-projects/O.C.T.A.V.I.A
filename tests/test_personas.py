@@ -101,3 +101,53 @@ def test_prompt_builder_set_persona_persist_and_build_config(tmp_path, monkeypat
         assert "Study / Mentor Mode" in instruction
         # core/prompt.txt resta integro
         assert "PROTOCOLLO PRINCIPALE" in instruction
+
+
+def test_dashboard_persona_endpoints_and_ui_selector(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from dashboard.server import DashboardServer
+
+    monkeypatch.delenv("OCTAVIA_PERSONA", raising=False)
+    prev_persona = persona_loader.active_persona
+    fake_cfg = tmp_path / "api_keys.json"
+
+    with patch.object(cm, "CONFIG_FILE", fake_cfg), patch.object(cm, "_cached_config", None), patch.object(
+        cm, "_cached_config_sig", None
+    ):
+        try:
+            persona_loader.set_persona("octavia")
+            srv = DashboardServer()
+            srv._tokens.add("persona-tok")
+            headers = {"Authorization": "Bearer persona-tok"}
+            client = TestClient(srv.app)
+
+            # Senza auth -> 401
+            assert client.get("/api/personas").status_code == 401
+            assert client.post("/api/personas/active", json={"name": "debug"}).status_code == 401
+
+            # GET /api/personas -> active + available
+            r_list = client.get("/api/personas", headers=headers)
+            assert r_list.status_code == 200
+            body = r_list.json()
+            assert body["active"] == "octavia"
+            assert body["available"] == ["debug", "octavia", "study"]
+
+            # POST /api/personas/active -> switch valido
+            r_sw = client.post("/api/personas/active", json={"name": "debug"}, headers=headers)
+            assert r_sw.status_code == 200
+            assert r_sw.json()["status"] == "ok"
+            assert r_sw.json()["active"] == "debug"
+            assert persona_loader.active_persona == "debug"
+
+            # Payload vuoto -> 400; persona inesistente / traversal -> 404
+            assert client.post("/api/personas/active", json={"name": ""}, headers=headers).status_code == 400
+            assert client.post("/api/personas/active", json={"name": "inesistente"}, headers=headers).status_code == 404
+            assert client.post("/api/personas/active", json={"name": "../prompt"}, headers=headers).status_code == 404
+
+            # Verifica selettore HUD in app.html
+            html = (root_dir / "dashboard" / "static" / "app.html").read_text(encoding="utf-8")
+            assert 'id="persona-select"' in html
+            assert "switchPersona(" in html
+            assert "loadPersonas(" in html
+        finally:
+            persona_loader.set_persona(prev_persona or "octavia")

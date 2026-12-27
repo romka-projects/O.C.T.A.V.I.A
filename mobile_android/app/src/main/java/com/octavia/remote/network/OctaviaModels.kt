@@ -112,3 +112,10 @@ data class NotificationItem(
     val ts: String = ""
 )
 
+data class PendingApprovalItem(
+    val requestId: String,
+    val action: String,
+    val details: String = "",
+    val remainingSeconds: Int = 0
+)
+

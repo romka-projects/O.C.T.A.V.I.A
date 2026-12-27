@@ -84,11 +84,15 @@ from core.prompt_builder import (
     get_api_key,
     get_base_dir,
 )
+from core.model_router import model_router
+from core.remote_approval import remote_approval
 from core.response_pipeline import ResponsePipeline
+from core.schedule_runner import ScheduleRunner
 from core.session_state import SessionState
 from core.study_biologia import StudyBiologiaManager
 from core.system_awareness import get_default_tracker
 from core.tool_dispatcher import ToolDispatcher
+from core.trace_recorder import trace_recorder
 from core.wake_word import (
     WakeWordDetector,
     install_and_download as wake_install,
@@ -222,6 +226,19 @@ class OctaviaEngine:
             request_reconnect_cb=self.request_reconnect,
             on_user_transcript_cb=self._handle_transcribed_user_input,
             get_dashboard_cb=lambda: self._dashboard,
+            trace_recorder=trace_recorder,
+        )
+
+        self.scheduler = ScheduleRunner(
+            config_path=base_dir / "config" / "schedules.json",
+            on_protocol=self._on_scheduled_protocol,
+            on_action=self._on_scheduled_action,
+            on_notify=self._on_scheduled_notify,
+        )
+
+        remote_approval.set_hooks(
+            on_created=self._on_remote_approval_created,
+            on_resolved=self._on_remote_approval_resolved,
         )
 
         # Connessioni dei callback della UI
@@ -508,6 +525,8 @@ class OctaviaEngine:
                 self.audio.set_speaking(False)
             if self._wake_detector:
                 self._wake_detector.stop()
+            if getattr(self, "scheduler", None) is not None:
+                self.scheduler.stop()
             if self._vision_hotkey:
                 self._vision_hotkey.stop()
             try:
@@ -1211,6 +1230,144 @@ class OctaviaEngine:
             elif hasattr(self._dashboard, "add_notification"):
                 self._dashboard.add_notification(text, category=cat)
 
+    # ── Routine pianificate (ScheduleRunner) ─────────────────────────────────
+
+    def _on_scheduled_protocol(self, target: str) -> None:
+        """Esegue un protocollo pianificato da `config/schedules.json` sul loop asyncio attivo."""
+        proto_name = str(target or "").strip()
+        if not proto_name:
+            return
+        loop = self.loop or self._loop
+        if not (loop and loop.is_running()):
+            return
+
+        async def _run_proto() -> None:
+            try:
+                report = await self.dispatcher.protocol_runner.run_protocol(proto_name)
+                self._notify_log(f"[Routine] {report.to_summary()}", category="SYSTEM")
+            except Exception as exc:
+                logger.error("[ScheduleRunner] Errore protocollo '%s': %s", proto_name, exc)
+
+        asyncio.run_coroutine_threadsafe(_run_proto(), loop)
+
+    def _on_scheduled_action(self, target: str) -> None:
+        """Esegue un'azione pianificata (registrata in `action_registry` oppure comando testuale)."""
+        act_name = str(target or "").strip()
+        if not act_name:
+            return
+        if self.dispatcher.action_registry.has(act_name):
+            ctx = {
+                "player": self.ui,
+                "speak": self.dispatcher.speak,
+                "response": None,
+                "session_memory": None,
+            }
+            res = self.dispatcher.action_registry.run(act_name, {}, ctx)
+            if res:
+                self._notify_log(f"[Routine:{act_name}] {str(res)[:160]}", category="SYSTEM")
+        else:
+            self._on_text_command(act_name)
+
+    def _on_scheduled_notify(self, target: str) -> None:
+        """Invia una notifica pianificata sull'HUD desktop e sulla Dashboard remota."""
+        msg = str(target or "").strip()
+        if msg:
+            self._notify_log(msg, category="REMINDER")
+
+    def _on_remote_approval_created(self, payload: dict) -> None:
+        """Inoltra su Dashboard/Android la notifica di una nuova approvazione critica pendente."""
+        if self._dashboard is None:
+            return
+        loop = self.loop or self._loop
+        if loop and loop.is_running():
+            asyncio.run_coroutine_threadsafe(
+                self._dashboard.broadcast({
+                    "type": "approval_requested",
+                    "channel": "notification",
+                    "category": "SECURITY",
+                    "request_id": payload.get("request_id", ""),
+                    "action": payload.get("action", ""),
+                    "details": payload.get("details", ""),
+                    "expires_at": payload.get("expires_at", 0.0),
+                    "text": f"Conferma richiesta: {payload.get('action', '')}",
+                }),
+                loop,
+            )
+
+    def _on_remote_approval_resolved(self, payload: dict) -> None:
+        """Sincronizza i client remoti quando una richiesta di approvazione viene risolta (anche dal PC)."""
+        if self._dashboard is None:
+            return
+        loop = self.loop or self._loop
+        if loop and loop.is_running():
+            asyncio.run_coroutine_threadsafe(
+                self._dashboard.broadcast({
+                    "type": "approval_resolved",
+                    "request_id": payload.get("request_id", ""),
+                    "approved": payload.get("status") == "approved",
+                    "status": payload.get("status", ""),
+                    "resolved_by": payload.get("resolved_by", ""),
+                }),
+                loop,
+            )
+
+    async def _reply_via_ollama_fallback(self, text: str) -> bool:
+        """Risponde a un comando testuale tramite Ollama locale quando Gemini Live è offline o in errore."""
+        from memory.config_manager import (
+            DEFAULT_OLLAMA_MODEL,
+            DEFAULT_OLLAMA_URL,
+            get_ollama_model,
+            get_ollama_url,
+        )
+
+        eff_model = model_router.ollama_model
+        cfg_model = get_ollama_model()
+        if eff_model == DEFAULT_OLLAMA_MODEL and cfg_model:
+            eff_model = cfg_model
+        eff_url = model_router.ollama_url
+        cfg_url = get_ollama_url()
+        if eff_url == DEFAULT_OLLAMA_URL and cfg_url:
+            eff_url = cfg_url
+
+        ctx = trace_recorder.start_trace(text, model=f"ollama:{eff_model}")
+        t0 = time.perf_counter()
+        try:
+            reply_text, t_in, t_out = await asyncio.to_thread(
+                model_router.call_ollama_with_usage,
+                text,
+                f"Sei {self.state.assistant_name}, assistente AI personale. Rispondi in italiano in modo conciso.",
+                eff_model,
+                eff_url,
+            )
+            llm_ms = (time.perf_counter() - t0) * 1000.0
+            if not reply_text:
+                raise RuntimeError("risposta vuota da Ollama")
+
+            trace_recorder.finish_trace(
+                ctx,
+                model=f"ollama:{eff_model}",
+                llm_ms=llm_ms,
+                tokens_in=t_in,
+                tokens_out=t_out,
+                estimated_cost_usd=0.0,
+                status="ok",
+            )
+            self.ui.write_log(f"{self.state.assistant_name} [Offline]: {reply_text}")
+            self.state.record_assistant_message(reply_text)
+            if self._dashboard is not None:
+                from core.message_channels import make_chat_record
+                await self._dashboard.broadcast(make_chat_record("octavia", reply_text))
+            return True
+        except Exception as exc:
+            trace_recorder.finish_trace(
+                ctx,
+                model=f"ollama:{eff_model}",
+                status="error",
+                error=str(exc),
+            )
+            logger.warning("[ModelRouter] Fallback Ollama non disponibile: %s", exc)
+            return False
+
     def _on_text_command(self, text: str):
         if not text:
             return
@@ -1300,16 +1457,26 @@ class OctaviaEngine:
         payload_text = self.state.build_user_payload(text, pending_context=pending_ctx)
 
         loop = self.loop or getattr(self, "_loop", None)
-        if self.session and loop and loop.is_running():
+        offline_active = model_router.offline_mode
+        if not offline_active:
+            try:
+                from memory.config_manager import get_offline_mode
+                offline_active = get_offline_mode()
+            except Exception:
+                offline_active = False
+
+        if not offline_active and self.session and loop and loop.is_running():
             async def _safe_send_content():
                 try:
                     try:
+                        self.response_pipeline.start_request_trace(text)
                         await self.session.send_client_content(
                             turns={"role": "user", "parts": [{"text": payload_text}]},
                             turn_complete=True,
                         )
                     except _LIVE_NETWORK_ERRORS as net_err:
                         logger.warning("[Dashboard] Invio comando interrotto (%s): %s", type(net_err).__name__, net_err)
+                        await self._reply_via_ollama_fallback(text)
                     except Exception as send_err:
                         logger.error("[Dashboard] Errore invio comando remoto: %s", send_err)
                 except _LIVE_NETWORK_ERRORS as e:
@@ -1319,6 +1486,8 @@ class OctaviaEngine:
                     logger.error("Errore imprevisto invio testo: %s", e)
 
             asyncio.run_coroutine_threadsafe(_safe_send_content(), loop)
+        elif loop and loop.is_running():
+            asyncio.run_coroutine_threadsafe(self._reply_via_ollama_fallback(text), loop)
 
     async def _send_realtime(self):
         while True:
@@ -1449,16 +1618,20 @@ class OctaviaEngine:
                         pass
 
                     try:
+                        self.response_pipeline.start_request_trace(text)
                         await self.session.send_client_content(
                             turns={"role": "user", "parts": [{"text": payload_text}]},
                             turn_complete=True,
                         )
                     except _LIVE_NETWORK_ERRORS as net_err:
                         logger.warning("[Dashboard] Invio comando interrotto (%s): %s", type(net_err).__name__, net_err)
+                        await self._reply_via_ollama_fallback(text)
                     except Exception as send_err:
                         logger.error("[Dashboard] Errore invio comando remoto: %s", send_err)
                 else:
-                    logger.warning("[Dashboard] Comando perso (nessuna sessione attiva): %s", text)
+                    ok = await self._reply_via_ollama_fallback(text)
+                    if not ok:
+                        logger.warning("[Dashboard] Comando perso (nessuna sessione attiva e Ollama non disponibile): %s", text)
             except asyncio.TimeoutError:
                 pass
 
@@ -1522,6 +1695,7 @@ class OctaviaEngine:
 
                 LIVE_MODEL = _gemini.live_model()
                 live_model = LIVE_MODEL
+                self.response_pipeline.set_active_model(live_model)
                 logger.info("Modello Live: %s", live_model)
 
                 resumed_with = self.state.resume_handle is not None
@@ -1639,6 +1813,12 @@ class OctaviaEngine:
                         self.services.run_state_heartbeat(
                             self.awareness.record_heartbeat,
                             interval=60.0,
+                        )
+                    )
+                    tg.create_task(
+                        self.services.run_scheduler(
+                            self.scheduler,
+                            interval=20.0,
                         )
                     )
                     if self._dashboard:

@@ -674,3 +674,50 @@ def regenerate_dashboard_pin(length: int = 6) -> str:
     """Genera e salva immediatamente un nuovo PIN persistente per la dashboard remota."""
     return save_dashboard_pin(generate_dashboard_pin(length))
 
+
+# ── Modalità Offline & Fallback Ollama Locale ────────────────────────────────
+DEFAULT_OLLAMA_URL = "http://localhost:11434/api/generate"
+DEFAULT_OLLAMA_MODEL = "llama3.2"
+
+
+def get_offline_mode() -> bool:
+    """Indica se forzare il routing locale verso Ollama saltando Gemini cloud."""
+    env_val = str(os.environ.get("OCTAVIA_OFFLINE", "")).strip().lower()
+    if env_val in ("1", "true", "yes"):
+        return True
+    return bool(load_api_keys().get("offline_mode", False))
+
+
+def save_offline_mode(enabled: bool) -> None:
+    """Salva `offline_mode` in `config/preferences.json`."""
+    _save_flag("offline_mode", bool(enabled))
+
+
+def get_ollama_model() -> str:
+    """Restituisce il modello Ollama locale configurato (env `OLLAMA_MODEL` → preferences → default)."""
+    env_val = str(os.environ.get("OLLAMA_MODEL", "")).strip()
+    if env_val:
+        return env_val
+    return str(load_api_keys().get("ollama_model", DEFAULT_OLLAMA_MODEL) or DEFAULT_OLLAMA_MODEL).strip()
+
+
+def save_ollama_model(model: str) -> None:
+    """Salva `ollama_model` in `config/preferences.json`."""
+    clean = str(model or "").strip() or DEFAULT_OLLAMA_MODEL
+    _save_flag("ollama_model", clean)
+
+
+def get_ollama_url() -> str:
+    """Restituisce l'endpoint Ollama configurato (env `OLLAMA_URL` → preferences → default)."""
+    env_val = str(os.environ.get("OLLAMA_URL", "")).strip()
+    if env_val:
+        return env_val
+    return str(load_api_keys().get("ollama_url", DEFAULT_OLLAMA_URL) or DEFAULT_OLLAMA_URL).strip()
+
+
+def save_ollama_url(url: str) -> None:
+    """Salva `ollama_url` in `config/preferences.json`."""
+    clean = str(url or "").strip() or DEFAULT_OLLAMA_URL
+    _save_flag("ollama_url", clean)
+
+

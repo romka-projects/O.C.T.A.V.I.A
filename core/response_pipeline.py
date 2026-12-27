@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import asyncio
 import re
+import threading
+import time
 from typing import Any, Callable, Optional
 
 from google.genai import types
@@ -21,6 +23,7 @@ from core.audio_io import clean_transcript, is_repeat_chunk
 from core.logger import get_logger
 from core.message_channels import make_chat_record, make_notification_record
 from core.session_state import SessionState
+from core.trace_recorder import extract_usage_tokens
 
 logger = get_logger("core")
 
@@ -70,6 +73,7 @@ class ResponsePipeline:
         request_reconnect_cb: Callable[..., None],
         on_user_transcript_cb: Optional[Callable[[str], None]] = None,
         get_dashboard_cb: Optional[Callable[[], Any]] = None,
+        trace_recorder: Optional[Any] = None,
     ) -> None:
         self.state = state
         self.audio = audio
@@ -79,7 +83,68 @@ class ResponsePipeline:
         self._request_reconnect = request_reconnect_cb
         self._on_user_transcript = on_user_transcript_cb
         self._get_dashboard = get_dashboard_cb
+        self._trace_recorder = trace_recorder
+        self._trace_lock = threading.Lock()
+        self._active_trace: Optional[dict[str, Any]] = None
+        self._active_model: str = "gemini-live"
         self._bg_tasks: set[asyncio.Task] = set()
+
+    def set_active_model(self, model: str) -> None:
+        """Aggiorna il nome del modello Live attivo per i record di tracciamento."""
+        if model:
+            with self._trace_lock:
+                self._active_model = str(model)
+
+    def start_request_trace(self, prompt: str = "", model: Optional[str] = None) -> Optional[dict[str, Any]]:
+        """Avvia (o sostituisce) la traccia attiva per una nuova richiesta testuale/vocale."""
+        if self._trace_recorder is None:
+            return None
+        with self._trace_lock:
+            resolved_model = str(model or self._active_model or "gemini-live")
+            ctx = self._trace_recorder.start_trace(prompt, model=resolved_model)
+            self._active_trace = ctx
+            return ctx
+
+    def _ensure_active_trace(self, prompt: str = "") -> Optional[dict[str, Any]]:
+        if self._trace_recorder is None:
+            return None
+        with self._trace_lock:
+            if self._active_trace is None:
+                self._active_trace = self._trace_recorder.start_trace(
+                    prompt,
+                    model=self._active_model or "gemini-live",
+                )
+            elif prompt and not self._active_trace.get("prompt_preview"):
+                self._active_trace["prompt_preview"] = prompt[:120]
+            return self._active_trace
+
+    def _finish_active_trace(
+        self,
+        *,
+        prompt_preview: Optional[str] = None,
+        status: str = "ok",
+        error: Optional[str] = None,
+    ) -> None:
+        if self._trace_recorder is None:
+            return
+        with self._trace_lock:
+            ctx = self._active_trace
+            self._active_trace = None
+        if ctx is None:
+            return
+        try:
+            self._trace_recorder.finish_trace(
+                ctx,
+                prompt_preview=prompt_preview if prompt_preview else None,
+                stt_ms=float(ctx.get("stt_ms", 0.0) or 0.0),
+                llm_ms=float(ctx.get("llm_ms", 0.0) or 0.0),
+                tokens_in=int(ctx.get("tokens_in", 0) or 0),
+                tokens_out=int(ctx.get("tokens_out", 0) or 0),
+                status=status,
+                error=error,
+            )
+        except Exception as exc:
+            logger.debug("Errore chiusura traccia Live: %s", exc)
 
     def _track_task(self, coro: Any) -> asyncio.Task:
         """Crea un task asyncio mantenendone un riferimento forte fino al completamento."""
@@ -114,12 +179,14 @@ class ResponsePipeline:
             raise
 
         except self._live_network_errors as net_err:
+            self._finish_active_trace(status="error", error=f"{type(net_err).__name__}: {net_err}")
             logger.warning("Disconnessione/Timeout ricezione Live (%s): %s", type(net_err).__name__, net_err)
             self.ui.write_log(f"SYS: Connessione Live interrotta ({type(net_err).__name__}) — riconnessione...")
             self._request_reconnect(keep_context=True, reason=f"errore rete ricezione ({type(net_err).__name__})")
             return
 
         except Exception as e:
+            self._finish_active_trace(status="error", error=f"{type(e).__name__}: {e}")
             logger.error("Errore imprevisto ricezione audio (%s): %s", type(e).__name__, e, exc_info=True)
             self.ui.write_log(f"SYS: Errore ricezione audio ({type(e).__name__}) — riconnessione...")
             self._request_reconnect(keep_context=True, reason=f"errore ricezione ({type(e).__name__})")
@@ -138,6 +205,16 @@ class ResponsePipeline:
         Restituisce False solo se la sessione deve essere interrotta (es. errore rete su tool response).
         """
         self._handle_session_resumption(response)
+
+        if self._trace_recorder is not None:
+            t_in, t_out = extract_usage_tokens(response)
+            if t_in or t_out:
+                ctx = self._ensure_active_trace()
+                if ctx is not None:
+                    if t_in:
+                        ctx["tokens_in"] = t_in
+                    if t_out:
+                        ctx["tokens_out"] = t_out
 
         audio_data = getattr(response, "data", None)
         if audio_data:
@@ -168,6 +245,9 @@ class ResponsePipeline:
     def _handle_audio_chunk(self, audio_data: bytes) -> None:
         if self.audio.interrupted:
             return
+        ctx = self._ensure_active_trace()
+        if ctx is not None and not ctx.get("llm_ms"):
+            ctx["llm_ms"] = (time.perf_counter() - ctx["t_start"]) * 1000.0
         self.state.mark_turn_started()
         queue = getattr(self.audio, "audio_in_queue", None)
         if queue is None:
@@ -195,6 +275,9 @@ class ResponsePipeline:
         if out_tr and getattr(out_tr, "text", None):
             txt = clean_transcript(out_tr.text)
             if txt and not is_repeat_chunk(txt, out_buf):
+                ctx = self._ensure_active_trace()
+                if ctx is not None and not ctx.get("llm_ms"):
+                    ctx["llm_ms"] = (time.perf_counter() - ctx["t_start"]) * 1000.0
                 out_buf.append(txt)
                 self._feed_visemes(txt)
 
@@ -202,6 +285,9 @@ class ResponsePipeline:
         if in_tr and getattr(in_tr, "text", None):
             txt = clean_transcript(in_tr.text)
             if txt:
+                ctx = self._ensure_active_trace(prompt=txt)
+                if ctx is not None and not ctx.get("stt_ms"):
+                    ctx["stt_ms"] = (time.perf_counter() - ctx["t_start"]) * 1000.0
                 in_buf.append(txt)
                 self.state.touch_user_speech()
 
@@ -209,6 +295,8 @@ class ResponsePipeline:
             self.state.mark_turn_complete()
 
             if self.audio.interrupted:
+                full_in = " ".join(in_buf).strip()
+                self._finish_active_trace(prompt_preview=full_in or None, status="ok")
                 self.audio.interrupted = False
                 in_buf.clear()
                 out_buf.clear()
@@ -243,6 +331,8 @@ class ResponsePipeline:
             self.state.record_assistant_message(full_out)
             self._schedule_dashboard_log("octavia", full_out)
         out_buf.clear()
+
+        self._finish_active_trace(prompt_preview=full_in or None, status="ok")
 
         if getattr(self.dispatcher, "vision_close_pending", False):
             self.dispatcher.vision_close_pending = False
@@ -290,6 +380,9 @@ class ResponsePipeline:
 
     async def _execute_single_tool_call(self, fc: Any) -> Any:
         logger.info("Tool call: %s", fc.name)
+        ctx = self._ensure_active_trace()
+        if ctx is not None and self._trace_recorder is not None:
+            self._trace_recorder.record_tool(ctx, fc.name)
         try:
             if fc.name != "save_memory":
                 self.ui.write_log(f"SYS: [IN CORSO] Esecuzione '{fc.name}'...")

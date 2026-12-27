@@ -12,6 +12,7 @@ import com.octavia.remote.network.FeedTab
 import com.octavia.remote.network.HealthCheckResult
 import com.octavia.remote.network.MediaState
 import com.octavia.remote.network.NotificationItem
+import com.octavia.remote.network.PendingApprovalItem
 import com.octavia.remote.network.TelemetryData
 import com.octavia.remote.network.UnauthorizedException
 import com.octavia.remote.network.ZoneState
@@ -47,6 +48,7 @@ data class OctaviaUiState(
     val isChatVisible: Boolean = true,
     val chatMessages: List<ChatMessageItem> = emptyList(),
     val notifications: List<NotificationItem> = emptyList(),
+    val pendingApprovals: List<PendingApprovalItem> = emptyList(),
     val unreadNotifications: Int = 0,
     val statusBanner: String? = null
 ) {
@@ -274,6 +276,23 @@ class OctaviaViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun resolveApproval(requestId: String, approved: Boolean) {
+        val server = _uiState.value.activeServer ?: return
+        viewModelScope.launch {
+            apiClient.resolveApproval(server, requestId, approved).fold(
+                onSuccess = {
+                    _uiState.update { state ->
+                        state.copy(
+                            pendingApprovals = state.pendingApprovals.filterNot { it.requestId == requestId }
+                        )
+                    }
+                    showBanner(if (approved) "Azione approvata da remoto." else "Azione rifiutata.")
+                },
+                onFailure = { handleApiError(it) }
+            )
+        }
+    }
+
     fun sendRemoteInput(text: String, mode: String = "command") {
         val clean = text.trim()
         if (clean.isEmpty()) return
@@ -335,6 +354,9 @@ class OctaviaViewModel(application: Application) : AndroidViewModel(application)
                         )
                     }
                 }
+                apiClient.getPendingApprovals(server).onSuccess { pending ->
+                    _uiState.update { it.copy(pendingApprovals = pending) }
+                }
                 delay(2500L)
             }
         }
@@ -377,6 +399,32 @@ class OctaviaViewModel(application: Application) : AndroidViewModel(application)
                     if (type == "notifications_cleared") {
                         lastSyncedNotifIds.clear()
                         _uiState.update { it.copy(notifications = emptyList(), unreadNotifications = 0) }
+                        return
+                    }
+                    if (type == "approval_requested") {
+                        val reqId = obj.optString("request_id", "").trim()
+                        if (reqId.isNotEmpty()) {
+                            val item = PendingApprovalItem(
+                                requestId = reqId,
+                                action = obj.optString("action", "Azione critica"),
+                                details = obj.optString("details", "")
+                            )
+                            _uiState.update { state ->
+                                val filtered = state.pendingApprovals.filterNot { it.requestId == reqId }
+                                state.copy(pendingApprovals = filtered + item)
+                            }
+                        }
+                        return
+                    }
+                    if (type == "approval_resolved") {
+                        val reqId = obj.optString("request_id", "").trim()
+                        if (reqId.isNotEmpty()) {
+                            _uiState.update { state ->
+                                state.copy(
+                                    pendingApprovals = state.pendingApprovals.filterNot { it.requestId == reqId }
+                                )
+                            }
+                        }
                         return
                     }
                     val body = obj.optString("text", "").trim()

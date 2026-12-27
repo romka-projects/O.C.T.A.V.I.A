@@ -246,3 +246,18 @@ class BackgroundServices:
                 break
             except Exception:
                 pass
+
+    async def run_scheduler(
+        self,
+        schedule_runner: Any,
+        interval: float = 20.0,
+    ) -> None:
+        """Esegue periodicamente `schedule_runner.tick()` senza bloccare l'event loop."""
+        while True:
+            try:
+                await asyncio.to_thread(schedule_runner.tick)
+            except asyncio.CancelledError:
+                break
+            except Exception as e:
+                print(f"[ScheduleRunner] ⚠️ Errore tick periodico: {e}")
+            await asyncio.sleep(interval)

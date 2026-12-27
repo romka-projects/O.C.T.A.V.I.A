@@ -49,11 +49,13 @@ TIMEOUT_SECONDS = 90.0
 
 @dataclass
 class _Pending:
-    key:     str
-    title:   str
-    detail:  str
-    run:     Callable[[], str]
-    at:      float
+    key:        str
+    title:      str
+    detail:     str
+    run:        Callable[[], str]
+    at:         float
+    request_id: str = ""
+    on_done:    Optional[Callable[[bool], None]] = None
 
 
 _pending: Optional[_Pending] = None
@@ -80,13 +82,21 @@ def _log(msg: str) -> None:
             pass
 
 
-def request(key: str, title: str, detail: str, run: Callable[[], str]) -> str:
-    """Protegge un'azione irreversibile dietro il controllo a schermo.
+def request(
+    key: str,
+    title: str,
+    detail: str,
+    run: Callable[[], str],
+    *,
+    _on_done: Optional[Callable[[bool], None]] = None,
+) -> str:
+    """Protegge un'azione irreversibile dietro il controllo a schermo (HUD PC + ponte remoto Android).
 
     Restituisce la frase che lo strumento deve passare al modello — formulata come
     un'istruzione affinché l'assistente chieda conferma all'utente a voce nella propria lingua,
     anziché leggere letteralmente una stringa inglese."""
     global _pending
+    from core.remote_approval import remote_approval
 
     if _show_cb is None:
         # Nessuna interfaccia collegata (modalità headless o chiamata anticipata).
@@ -94,15 +104,45 @@ def request(key: str, title: str, detail: str, run: Callable[[], str]) -> str:
         return (f"I cannot confirm '{title}' right now because the interface is "
                 f"not available, so I have not done it.")
 
+    prev_req_id = ""
+    req_id_holder: list[str] = [""]
+
+    def _on_remote_resolve(accepted: bool, _source: str) -> None:
+        if _source == "local":
+            return
+        resolve(bool(accepted), _from_remote=True, _expected_request_id=req_id_holder[0])
+
+    req_id = remote_approval.register_pending(
+        action=title,
+        details=detail,
+        timeout_sec=TIMEOUT_SECONDS,
+        on_resolve=_on_remote_resolve,
+    )
+    req_id_holder[0] = req_id
+
     with _lock:
-        _pending = _Pending(key=key, title=title, detail=detail,
-                            run=run, at=time.monotonic())
+        if _pending is not None and _pending.request_id:
+            prev_req_id = _pending.request_id
+        _pending = _Pending(
+            key=key,
+            title=title,
+            detail=detail,
+            run=run,
+            at=time.monotonic(),
+            request_id=req_id,
+            on_done=_on_done,
+        )
+
+    if prev_req_id:
+        remote_approval.resolve(prev_req_id, False, resolved_by="local")
 
     try:
         _show_cb(title, detail)
     except Exception as e:
         with _lock:
-            _pending = None
+            if _pending is not None and _pending.request_id == req_id:
+                _pending = None
+        remote_approval.resolve(req_id, False, resolved_by="local")
         return f"Could not ask for confirmation: {e}. Nothing was done."
 
     _log(f"SYS: In attesa di conferma — {title}")
@@ -113,14 +153,22 @@ def request(key: str, title: str, detail: str, run: Callable[[], str]) -> str:
     )
 
 
-def resolve(accepted: bool) -> None:
-    """Chiamato dalla UI quando l'utente preme CONFERMA o ANNULLA.
+def resolve(
+    accepted: bool,
+    *,
+    _from_remote: bool = False,
+    _expected_request_id: str = "",
+) -> None:
+    """Chiamato dalla UI locale o dal ponte di approvazione remota quando l'utente conferma o annulla.
 
-    Esegue il callable memorizzato su un thread di lavoro — viene invocato dal thread Qt,
-    e arrestare il computer dall'interno dell'handler di un pulsante congelerebbe l'interfaccia durante la chiusura."""
+    Esegue il callable memorizzato su un thread di lavoro — viene invocato dal thread Qt o ASGI,
+    e arrestare il computer dall'interno dell'handler congelerebbe l'interfaccia durante la chiusura."""
     global _pending
+    from core.remote_approval import remote_approval
 
     with _lock:
+        if _expected_request_id and (_pending is None or _pending.request_id != _expected_request_id):
+            return
         p, _pending = _pending, None
 
     if _hide_cb:
@@ -132,13 +180,32 @@ def resolve(accepted: bool) -> None:
     if p is None:
         return
 
+    if not _from_remote and p.request_id:
+        remote_approval.resolve(p.request_id, bool(accepted), resolved_by="local")
+
     if time.monotonic() - p.at > TIMEOUT_SECONDS:
         _log(f"SYS: Confirmation expired — {p.title}")
+        if p.on_done:
+            try:
+                p.on_done(False)
+            except Exception:
+                pass
         return
 
     if not accepted:
         _log(f"SYS: Cancelled — {p.title}")
+        if p.on_done:
+            try:
+                p.on_done(False)
+            except Exception:
+                pass
         return
+
+    if p.on_done:
+        try:
+            p.on_done(True)
+        except Exception:
+            pass
 
     def _worker():
         try:
@@ -149,6 +216,48 @@ def resolve(accepted: bool) -> None:
 
     threading.Thread(target=_worker, daemon=True,
                      name=f"confirm-{p.key}").start()
+
+
+def ask(
+    title: str,
+    detail: str = "",
+    *,
+    timeout: float = TIMEOUT_SECONDS,
+    player=None,
+) -> bool:
+    """
+    Variante sincrona bloccante (usata da `ToolDispatcher` su tool `requires_confirm=True`).
+    Mostra la conferma sia sull'HUD PC (se collegato) sia sul ponte remoto Android e attende
+    fino a `timeout` secondi. In caso di timeout o rifiuto restituisce sempre `False` (fail-closed).
+    """
+    from core.remote_approval import remote_approval
+
+    if _show_cb is None:
+        return remote_approval.request_approval(
+            action=title,
+            details=detail,
+            timeout_sec=timeout,
+        )
+
+    done_ev = threading.Event()
+    decision = {"ok": False}
+
+    def _on_done(accepted: bool) -> None:
+        decision["ok"] = bool(accepted)
+        done_ev.set()
+
+    request(
+        key="ask",
+        title=title,
+        detail=detail,
+        run=lambda: "ok",
+        _on_done=_on_done,
+    )
+    resolved = done_ev.wait(timeout=max(0.1, float(timeout)))
+    if not resolved:
+        resolve(False)
+        return False
+    return bool(decision["ok"])
 
 
 def pending_title() -> str:

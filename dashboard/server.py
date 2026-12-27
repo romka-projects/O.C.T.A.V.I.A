@@ -486,9 +486,19 @@ class DashboardServer:
         self._phone_audio_queue: asyncio.Queue    = asyncio.Queue(maxsize=200)
         self._uploads_dir                 = UPLOADS_DIR
         self._pomodoro                    = PomodoroEngine()
+        self._trace_recorder              = None
+        self._approval_bridge             = None
         self._login_html                  = _read("login.html")
         self._app_html                    = _read("app.html")
         self.app                          = self._build_app()
+
+    def set_trace_recorder(self, recorder) -> None:
+        """Collega un'istanza specifica di TraceRecorder alla dashboard (utile anche nei test)."""
+        self._trace_recorder = recorder
+
+    def set_approval_bridge(self, bridge) -> None:
+        """Collega un'istanza specifica di RemoteApprovalBridge alla dashboard (utile anche nei test)."""
+        self._approval_bridge = bridge
 
     @staticmethod
     def _hash_device_token(dev_tok: str) -> str:
@@ -1744,6 +1754,102 @@ class DashboardServer:
                 "total": total,
                 "categories": sorted(data.keys()),
                 "links": filtered,
+            })
+
+        @app.get("/api/traces")
+        async def traces_list_ep(
+            req: Request,
+            limit: int = 50,
+            status: str = "",
+            model: str = "",
+        ):
+            """Restituisce le tracce recenti di latenza, tool e costi stimati LLM."""
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+
+            from core.trace_recorder import trace_recorder as default_recorder
+
+            recorder = self._trace_recorder or default_recorder
+            safe_limit = max(0, min(500, int(limit)))
+            status_filter = (status or "").strip().lower()
+            model_filter = (model or "").strip().lower()
+
+            def _load_traces() -> tuple[list[dict], dict]:
+                fetch_n = max(safe_limit, getattr(recorder, "max_in_memory", 200)) if (status_filter or model_filter) else safe_limit
+                items = recorder.get_recent(limit=fetch_n)
+                if status_filter:
+                    items = [t for t in items if str(t.get("status", "")).lower() == status_filter]
+                if model_filter:
+                    items = [t for t in items if model_filter in str(t.get("model", "")).lower()]
+                items = items[:safe_limit]
+                summary = recorder.summarize(items) if hasattr(recorder, "summarize") else {"count": len(items)}
+                return items, summary
+
+            items, summary = await asyncio.to_thread(_load_traces)
+            return JSONResponse({
+                "ok": True,
+                "count": len(items),
+                "summary": summary,
+                "traces": items,
+            })
+
+        @app.get("/api/approvals/pending")
+        async def approvals_pending_ep(req: Request):
+            """Restituisce le richieste di approvazione remota in attesa e non scadute."""
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from core.remote_approval import remote_approval as default_bridge
+
+            bridge = self._approval_bridge or default_bridge
+            items = bridge.get_pending()
+            return JSONResponse({
+                "ok": True,
+                "count": len(items),
+                "approvals": items,
+            })
+
+        @app.post("/api/approvals/{request_id}/resolve")
+        async def approvals_resolve_ep(request_id: str, req: Request):
+            """Approva o rifiuta una richiesta di approvazione remota identificata da `request_id`."""
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            try:
+                body = await req.json()
+            except Exception:
+                return JSONResponse({"ok": False, "error": "Payload JSON non valido"}, status_code=400)
+
+            if "approved" in body:
+                approved = bool(body.get("approved"))
+            elif "accepted" in body:
+                approved = bool(body.get("accepted"))
+            else:
+                return JSONResponse({"ok": False, "error": "Campo 'approved' obbligatorio"}, status_code=400)
+
+            resolved_by = str(body.get("resolved_by") or "remote").strip() or "remote"
+            from core.remote_approval import remote_approval as default_bridge
+
+            bridge = self._approval_bridge or default_bridge
+            ok = bridge.resolve(request_id.strip(), approved=approved, resolved_by=resolved_by)
+            if not ok:
+                return JSONResponse(
+                    {"ok": False, "error": "Richiesta non trovata, già risolta o scaduta"},
+                    status_code=404,
+                )
+
+            status_lbl = "approved" if approved else "rejected"
+            asyncio.create_task(self.broadcast({
+                "type": "approval_resolved",
+                "request_id": request_id.strip(),
+                "approved": approved,
+                "status": status_lbl,
+                "resolved_by": resolved_by,
+            }))
+            return JSONResponse({
+                "ok": True,
+                "request_id": request_id.strip(),
+                "approved": approved,
+                "status": status_lbl,
+                "resolved_by": resolved_by,
             })
 
         return app

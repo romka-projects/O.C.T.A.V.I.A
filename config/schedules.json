@@ -1,0 +1,20 @@
+[
+  {
+    "id": "morning_briefing",
+    "enabled": true,
+    "time": "08:30",
+    "days": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+    "type": "protocol",
+    "target": "morning_briefing",
+    "description": "Avvia il briefing mattutino"
+  },
+  {
+    "id": "study_reminder",
+    "enabled": false,
+    "time": "16:00",
+    "days": ["mon", "tue", "wed", "thu", "fri"],
+    "type": "notify",
+    "target": "È ora della sessione di studio.",
+    "description": "Promemoria pomeridiano per lo studio"
+  }
+]

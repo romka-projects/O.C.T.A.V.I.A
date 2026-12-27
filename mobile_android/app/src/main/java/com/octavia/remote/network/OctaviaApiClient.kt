@@ -236,6 +236,42 @@ class OctaviaApiClient(
             json.optBoolean("cleared", true)
         }
 
+    suspend fun getPendingApprovals(server: DiscoveredServer): Result<List<PendingApprovalItem>> =
+        authorizedGet(server, "/api/approvals/pending") { json ->
+            val arr = json.optJSONArray("approvals")
+            buildList {
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val reqId = obj.optString("request_id", "").trim()
+                        if (reqId.isEmpty()) continue
+                        add(
+                            PendingApprovalItem(
+                                requestId = reqId,
+                                action = obj.optString("action", "Azione critica"),
+                                details = obj.optString("details", ""),
+                                remainingSeconds = obj.optInt("remaining_seconds", 0)
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
+    suspend fun resolveApproval(
+        server: DiscoveredServer,
+        requestId: String,
+        approved: Boolean
+    ): Result<Boolean> {
+        val body = JSONObject().apply {
+            put("approved", approved)
+            put("resolved_by", "android_remote")
+        }
+        return authorizedPost(server, "/api/approvals/$requestId/resolve", body) { json ->
+            json.optBoolean("ok", true)
+        }
+    }
+
     suspend fun getChatHistory(server: DiscoveredServer): Result<List<ChatMessageItem>> =
         authorizedGet(server, "/api/chat/history") { json ->
             val arr = json.optJSONArray("messages")

@@ -492,16 +492,137 @@ def _live_call(contents, config, timeout_ms: int, key: str):
     return _Reply(text) if text else None
 
 
+def _contents_preview(contents) -> str:
+    """Estrae una breve anteprima testuale da `contents` senza includere payload binari."""
+    if isinstance(contents, str):
+        return contents.strip()[:120]
+    if isinstance(contents, (list, tuple)):
+        parts: list[str] = []
+        for item in contents:
+            if isinstance(item, str) and item.strip():
+                parts.append(item.strip())
+            else:
+                txt = getattr(item, "text", None)
+                if isinstance(txt, str) and txt.strip():
+                    parts.append(txt.strip())
+            if sum(len(p) for p in parts) >= 120:
+                break
+        return " ".join(parts)[:120]
+    txt = getattr(contents, "text", None)
+    if isinstance(txt, str):
+        return txt.strip()[:120]
+    return ""
+
+
+def _contents_to_prompt_text(contents) -> str:
+    """Estrae l'intero prompt testuale da `contents` per il fallback locale su Ollama."""
+    if isinstance(contents, str):
+        return contents.strip()
+    if isinstance(contents, (list, tuple)):
+        parts: list[str] = []
+        for item in contents:
+            if isinstance(item, str) and item.strip():
+                parts.append(item.strip())
+            elif isinstance(item, dict) and isinstance(item.get("text"), str) and item["text"].strip():
+                parts.append(item["text"].strip())
+            else:
+                txt = getattr(item, "text", None)
+                if isinstance(txt, str) and txt.strip():
+                    parts.append(txt.strip())
+        return "\n".join(parts).strip()
+    txt = getattr(contents, "text", None)
+    if isinstance(txt, str):
+        return txt.strip()
+    return ""
+
+
+def _extract_system_prompt(config) -> str:
+    if config is None:
+        return ""
+    if isinstance(config, dict):
+        return str(config.get("system_instruction") or "").strip()
+    return str(getattr(config, "system_instruction", None) or "").strip()
+
+
+def _is_offline_mode() -> bool:
+    try:
+        from core.model_router import model_router
+        if model_router.offline_mode:
+            return True
+    except Exception:
+        pass
+    try:
+        from memory.config_manager import get_offline_mode
+        return bool(get_offline_mode())
+    except Exception:
+        return False
+
+
+def _try_ollama_fallback(contents, config, timeout_ms: int, trace_ctx: dict) -> _Reply | None:
+    """Tenta il fallback automatico su Ollama locale registrando latenza, token e modello usato."""
+    prompt_text = _contents_to_prompt_text(contents)
+    if not prompt_text:
+        return None
+
+    from core.model_router import model_router
+    from core.trace_recorder import trace_recorder
+
+    eff_model = model_router.ollama_model
+    eff_url = model_router.ollama_url
+    try:
+        from memory.config_manager import (
+            DEFAULT_OLLAMA_MODEL,
+            DEFAULT_OLLAMA_URL,
+            get_ollama_model,
+            get_ollama_url,
+        )
+        cfg_model = get_ollama_model()
+        if eff_model == DEFAULT_OLLAMA_MODEL and cfg_model:
+            eff_model = cfg_model
+        cfg_url = get_ollama_url()
+        if eff_url == DEFAULT_OLLAMA_URL and cfg_url:
+            eff_url = cfg_url
+    except Exception:
+        pass
+
+    sys_prompt = _extract_system_prompt(config) or None
+    llm_t0 = time.perf_counter()
+    try:
+        resp_text, t_in, t_out = model_router.call_ollama_with_usage(
+            prompt=prompt_text,
+            system_prompt=sys_prompt,
+            model=eff_model,
+            url=eff_url,
+            timeout_sec=max(10.0, timeout_ms / 1000.0),
+        )
+        if resp_text:
+            llm_ms = (time.perf_counter() - llm_t0) * 1000.0
+            trace_recorder.finish_trace(
+                trace_ctx,
+                model=f"ollama:{eff_model}",
+                llm_ms=llm_ms,
+                tokens_in=t_in,
+                tokens_out=t_out,
+                estimated_cost_usd=0.0,
+                status="ok",
+            )
+            return _Reply(resp_text)
+    except Exception as ollama_err:
+        print(f"[ModelRouter] Fallback Ollama fallito ({eff_model} @ {eff_url}): {ollama_err}")
+    return None
+
+
 def call(contents, tier: str = FAST, config=None,
          timeout_ms: int = DEFAULT_TIMEOUT_MS, key: str = ""):
     """Esegue una generazione, percorrendo la scala finché un modello non risponde.
 
     Restituisce l'oggetto di risposta dell'SDK, in modo che i chiamanti che necessitano di informazioni
     ulteriori rispetto al testo — metadati di grounding, candidati, utilizzo — possano ottenerle.
-    Restituisce None se tutti i modelli della scala falliscono; il motivo di ciascun fallimento viene
-    stampato a video, poiché un None silenzioso durante una sessione impossibile da sottoporre a debug
-    è il modo in cui il problema originale è rimasto nascosto.
+    In modalità offline o se tutti i modelli Gemini falliscono, tenta il fallback automatico su Ollama locale.
+    Restituisce None se anche il fallback fallisce.
     """
+    from core.trace_recorder import extract_usage_tokens, trace_recorder
+
     # `tier` è normalmente FAST o SMART. Qualsiasi altro valore viene interpretato come nome
     # esplicito del modello — screen_agent consente all'utente di selezionarne uno nelle impostazioni — e
     # viene provato per primo, seguito dalla scala di ragionamento. In questo modo la scelta dell'utente
@@ -512,19 +633,55 @@ def call(contents, tier: str = FAST, config=None,
         ladder = (tier,) + tuple(m for m in _LADDERS[SMART] if m != tier)
 
     resolved_key = key or api_key()
-    if not resolved_key:
-        print("[Gemini] no Gemini API key is configured")
+    trace_ctx = trace_recorder.start_trace(_contents_preview(contents), model=str(tier))
+
+    if _is_offline_mode():
+        print("[ModelRouter] Modalità offline attiva — routing diretto su Ollama locale.")
+        fallback_reply = _try_ollama_fallback(contents, config, timeout_ms, trace_ctx)
+        if fallback_reply is not None:
+            return fallback_reply
+        trace_recorder.finish_trace(
+            trace_ctx,
+            model="ollama",
+            status="error",
+            error="offline_mode: Ollama non raggiungibile",
+        )
         return None
+
+    if not resolved_key:
+        print("[Gemini] no Gemini API key is configured — tentativo fallback su Ollama locale.")
+        fallback_reply = _try_ollama_fallback(contents, config, timeout_ms, trace_ctx)
+        if fallback_reply is not None:
+            return fallback_reply
+        trace_recorder.finish_trace(
+            trace_ctx,
+            model=str(tier),
+            status="error",
+            error="no Gemini API key configured and Ollama unavailable",
+        )
+        return None
+
+    last_model = str(tier)
+    last_error = "all models failed"
 
     cl = None
     tried = [m for m in ladder if not _cooling(m)] or list(ladder)
     # In call_stream() i modelli REST precedono LIVE per garantire vero streaming token-by-token
     ordered = [m for m in tried if m != LIVE] + ([LIVE] if LIVE in tried else [])
     for model in ordered:
+        llm_t0 = time.perf_counter()
+        last_model = _live_model() if model == LIVE else str(model)
         try:
             if model == LIVE:
                 reply = _live_call(contents, config, timeout_ms, resolved_key)
                 if reply is not None:
+                    llm_ms = (time.perf_counter() - llm_t0) * 1000.0
+                    trace_recorder.finish_trace(
+                        trace_ctx,
+                        model=last_model,
+                        llm_ms=llm_ms,
+                        status="ok",
+                    )
                     return reply
                 raise RuntimeError("the Live turn came back empty")
             if cl is None:
@@ -532,9 +689,21 @@ def call(contents, tier: str = FAST, config=None,
             kwargs = {"model": model, "contents": contents}
             if config is not None:
                 kwargs["config"] = config
-            return cl.models.generate_content(**kwargs)
+            resp = cl.models.generate_content(**kwargs)
+            llm_ms = (time.perf_counter() - llm_t0) * 1000.0
+            t_in, t_out = extract_usage_tokens(resp)
+            trace_recorder.finish_trace(
+                trace_ctx,
+                model=last_model,
+                llm_ms=llm_ms,
+                tokens_in=t_in,
+                tokens_out=t_out,
+                status="ok",
+            )
+            return resp
         except Exception as e:
             msg = str(e)
+            last_error = f"{type(e).__name__}: {msg[:180]}"
             if is_quota_error(msg):
                 _cool(model)
                 print(f"[Gemini] {model}: out of quota — skipping it for "
@@ -548,6 +717,19 @@ def call(contents, tier: str = FAST, config=None,
                       f"{_UNAVAILABLE_SECONDS // 60} minutes")
             else:
                 print(f"[Gemini] {model}: {type(e).__name__}: {msg[:140]}")
+
+    # Tutti i modelli Gemini hanno fallito: fallback automatico su Ollama locale
+    print(f"[ModelRouter] Gemini non disponibile ({last_error}). Tentativo fallback su Ollama...")
+    fallback_reply = _try_ollama_fallback(contents, config, timeout_ms, trace_ctx)
+    if fallback_reply is not None:
+        return fallback_reply
+
+    trace_recorder.finish_trace(
+        trace_ctx,
+        model=last_model,
+        status="error",
+        error=last_error,
+    )
     return None
 
 
@@ -656,23 +838,41 @@ def call_stream(contents, tier: str = FAST, config=None,
     Esegue una generazione in streaming dal modello Gemini, percorrendo il ladder.
     Effettua yield dei chunk di testo generati in tempo reale per abbattere il TTFA.
     """
+    from core.trace_recorder import extract_usage_tokens, trace_recorder
+
     ladder = _LADDERS.get(tier)
     if ladder is None:
         ladder = (tier,) + tuple(m for m in _LADDERS[SMART] if m != tier)
 
     resolved_key = key or api_key()
-    if not resolved_key:
-        print("[Gemini] no Gemini API key is configured for streaming")
+    trace_ctx = trace_recorder.start_trace(_contents_preview(contents), model=str(tier))
+
+    if _is_offline_mode() or not resolved_key:
+        fallback_reply = _try_ollama_fallback(contents, config, timeout_ms, trace_ctx)
+        if fallback_reply is not None and fallback_reply.text:
+            yield fallback_reply.text
+            return
+        trace_recorder.finish_trace(
+            trace_ctx,
+            model="ollama" if _is_offline_mode() else str(tier),
+            status="error",
+            error="offline_mode or missing key and Ollama unavailable",
+        )
         return
 
     cl = None
     tried = [m for m in ladder if not _cooling(m)] or list(ladder)
     # In call_stream() i modelli REST precedono LIVE per garantire vero streaming token-by-token
     ordered = [m for m in tried if m != LIVE] + ([LIVE] if LIVE in tried else [])
+    last_model = str(tier)
+    last_error = "all models failed"
+
     for model in ordered:
+        llm_t0 = time.perf_counter()
+        last_model = _live_model() if model == LIVE else str(model)
         try:
             if model == LIVE:
-                # Per il Live, fallback a text
+                # Per il Live, fallback a text (che registra già la propria traccia)
                 txt = text(contents, tier=tier, config=config, timeout_ms=timeout_ms, key=resolved_key)
                 if txt:
                     yield txt
@@ -683,13 +883,30 @@ def call_stream(contents, tier: str = FAST, config=None,
             if config is not None:
                 kwargs["config"] = config
             stream_iter = cl.models.generate_content_stream(**kwargs)
+            t_in = 0
+            t_out = 0
             for chunk in stream_iter:
+                c_in, c_out = extract_usage_tokens(chunk)
+                if c_in:
+                    t_in = c_in
+                if c_out:
+                    t_out = c_out
                 txt = getattr(chunk, "text", None)
                 if txt:
                     yield txt
+            llm_ms = (time.perf_counter() - llm_t0) * 1000.0
+            trace_recorder.finish_trace(
+                trace_ctx,
+                model=last_model,
+                llm_ms=llm_ms,
+                tokens_in=t_in,
+                tokens_out=t_out,
+                status="ok",
+            )
             return
         except Exception as e:
             msg = str(e)
+            last_error = f"{type(e).__name__}: {msg[:180]}"
             if is_quota_error(msg):
                 _cool(model)
             elif is_gone_error(msg):
@@ -698,4 +915,16 @@ def call_stream(contents, tier: str = FAST, config=None,
                 _cool(model, _UNAVAILABLE_SECONDS)
             else:
                 print(f"[Gemini Stream] {model}: {type(e).__name__}: {msg[:140]}")
+
+    fallback_reply = _try_ollama_fallback(contents, config, timeout_ms, trace_ctx)
+    if fallback_reply is not None and fallback_reply.text:
+        yield fallback_reply.text
+        return
+
+    trace_recorder.finish_trace(
+        trace_ctx,
+        model=last_model,
+        status="error",
+        error=last_error,
+    )
 

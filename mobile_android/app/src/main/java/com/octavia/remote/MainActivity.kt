@@ -84,6 +84,7 @@ class MainActivity : ComponentActivity() {
                     onToggleNotificationsCollapsed = viewModel::toggleNotificationsCollapsed,
                     onClearNotifications = viewModel::clearNotifications,
                     onToggleChatVisibility = viewModel::toggleChatVisibility,
+                    onResolveApproval = viewModel::resolveApproval,
                     onBannerDismissed = viewModel::dismissBanner
                 )
             }
@@ -123,6 +124,7 @@ private fun OctaviaRemoteHudScreen(
     onToggleNotificationsCollapsed: () -> Unit,
     onClearNotifications: () -> Unit,
     onToggleChatVisibility: () -> Unit,
+    onResolveApproval: (String, Boolean) -> Unit,
     onBannerDismissed: () -> Unit
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
@@ -255,7 +257,9 @@ private fun OctaviaRemoteHudScreen(
                         isChatVisible = state.isChatVisible,
                         onToggleNotificationsCollapsed = onToggleNotificationsCollapsed,
                         onClearNotifications = onClearNotifications,
-                        onToggleChatVisibility = onToggleChatVisibility
+                        onToggleChatVisibility = onToggleChatVisibility,
+                        pendingApprovals = state.pendingApprovals,
+                        onResolveApproval = onResolveApproval
                     )
 
                     QuickCommandBar(

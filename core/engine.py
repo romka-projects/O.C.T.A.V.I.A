@@ -527,6 +527,8 @@ class OctaviaEngine:
                 self._wake_detector.stop()
             if getattr(self, "scheduler", None) is not None:
                 self.scheduler.stop()
+            if getattr(self, "dispatcher", None) is not None and getattr(self.dispatcher, "mcp_manager", None) is not None:
+                self.dispatcher.mcp_manager.stop_all()
             if self._vision_hotkey:
                 self._vision_hotkey.stop()
             try:

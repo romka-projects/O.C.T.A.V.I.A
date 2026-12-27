@@ -23,6 +23,7 @@ from actions.system_monitor import get_system_status
 from core import undo as undo_stack
 from core.action_loader import discover_actions
 from core.logger import get_logger
+from core.mcp_client import McpManager
 from core.plugin_loader import discover_plugins
 from core.protocol_runner import ProtocolRunner
 from memory.memory_manager import search_memory, update_memory
@@ -468,6 +469,7 @@ class ToolDispatcher:
         protocols_path: Path | str | None = None,
         engine_ref: Any = None,
         errors_log_path: Path | str | None = None,
+        mcp_config_path: Path | str | None = None,
     ):
         self.ui = ui
         self.base_dir = base_dir
@@ -514,11 +516,17 @@ class ToolDispatcher:
             notify=lambda msg: self.ui.write_log(f"SYS: {msg}"),
         )
 
+        self.mcp_manager = McpManager(
+            config_path=mcp_config_path or (base_dir / "config" / "mcp_servers.json")
+        )
+        self.mcp_manager.load_and_start()
+
     def get_all_declarations(self) -> list[dict]:
         return (
             TOOL_DECLARATIONS
             + self.action_registry.get_tool_declarations()
             + self.plugin_registry.get_tool_declarations()
+            + self.mcp_manager.get_tool_schemas()
         )
 
     def reload_modules(self) -> dict[str, Any]:
@@ -530,6 +538,8 @@ class ToolDispatcher:
         actions_report = self.action_registry.reload_all(reserved_names=inline_names)
         core_names = inline_names | self.action_registry.names()
         plugins_report = self.plugin_registry.reload_all(core_tool_names=core_names)
+        if getattr(self, "mcp_manager", None) is not None:
+            self.mcp_manager.reload()
         total_tools = len(self.get_all_declarations())
 
         summary = (
@@ -954,6 +964,29 @@ class ToolDispatcher:
                     result = r or "Done."
                     if prec and prec.show_hud_panel and r and hasattr(self.ui, "show_content"):
                         self.ui.show_content(name.upper(), r)
+                elif self.mcp_manager.has_tool(name):
+                    if self.mcp_manager.requires_confirm(name):
+                        from core import confirm as _confirm_gate
+                        ok = await loop.run_in_executor(
+                            None,
+                            lambda: _confirm_gate.ask(
+                                f"Conferma tool MCP '{name}'",
+                                f"Parametri: {str(args)[:140]}",
+                                player=self.ui,
+                            ),
+                        )
+                        if not ok:
+                            result = f"Tool MCP '{name}' annullato dall'utente."
+                            return types.FunctionResponse(
+                                id=getattr(fc, "id", None),
+                                name=name,
+                                response={"result": result},
+                            )
+                    r = await loop.run_in_executor(
+                        None,
+                        lambda: self.mcp_manager.execute_tool(name, args),
+                    )
+                    result = r or "Done."
                 else:
                     result = f"Unknown tool: {name}"
 

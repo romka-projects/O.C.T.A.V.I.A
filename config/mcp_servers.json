@@ -1,0 +1,12 @@
+{
+  "servers": [
+    {
+      "name": "filesystem",
+      "enabled": false,
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "C:\\percorso\\cartella"],
+      "env": {},
+      "require_confirm": true
+    }
+  ]
+}

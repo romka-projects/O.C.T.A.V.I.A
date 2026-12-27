@@ -257,5 +257,83 @@ class TraceRecorder:
         }
 
 
+def build_trace_summary(traces: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """
+    Calcola un riepilogo compatto in stile XRayFooter + CostComparison
+    a partire dalla lista di tracce restituita da trace_recorder.get_recent().
+    """
+    total = len(traces)
+    if total == 0:
+        return {
+            "total_requests": 0,
+            "ok_count": 0,
+            "error_count": 0,
+            "error_rate_pct": 0.0,
+            "avg_total_ms": 0.0,
+            "avg_llm_ms": 0.0,
+            "local_count": 0,
+            "cloud_count": 0,
+            "local_share_pct": 0.0,
+            "total_tokens_in": 0,
+            "total_tokens_out": 0,
+            "total_cost_usd": 0.0,
+            "top_tools": [],
+        }
+
+    ok_count = 0
+    error_count = 0
+    local_count = 0
+    cloud_count = 0
+    sum_total_ms = 0.0
+    sum_llm_ms = 0.0
+    sum_tokens_in = 0
+    sum_tokens_out = 0
+    sum_cost = 0.0
+    tool_counts: Dict[str, int] = {}
+
+    for t in traces:
+        if t.get("status") == "error":
+            error_count += 1
+        else:
+            ok_count += 1
+
+        model_name = str(t.get("model", "")).lower()
+        if "ollama" in model_name or "local" in model_name:
+            local_count += 1
+        else:
+            cloud_count += 1
+
+        sum_total_ms += float(t.get("total_ms", 0.0) or 0.0)
+        sum_llm_ms += float(t.get("llm_ms", 0.0) or 0.0)
+        sum_tokens_in += int(t.get("tokens_in", 0) or 0)
+        sum_tokens_out += int(t.get("tokens_out", 0) or 0)
+        sum_cost += float(t.get("estimated_cost_usd", 0.0) or 0.0)
+
+        for tool in t.get("tools_called", []) or []:
+            tool_counts[tool] = tool_counts.get(tool, 0) + 1
+
+    top_tools = sorted(
+        [{"name": k, "count": v} for k, v in tool_counts.items()],
+        key=lambda x: x["count"],
+        reverse=True,
+    )[:8]
+
+    return {
+        "total_requests": total,
+        "ok_count": ok_count,
+        "error_count": error_count,
+        "error_rate_pct": round((error_count / total) * 100, 1),
+        "avg_total_ms": round(sum_total_ms / total, 1),
+        "avg_llm_ms": round(sum_llm_ms / total, 1),
+        "local_count": local_count,
+        "cloud_count": cloud_count,
+        "local_share_pct": round((local_count / total) * 100, 1),
+        "total_tokens_in": sum_tokens_in,
+        "total_tokens_out": sum_tokens_out,
+        "total_cost_usd": round(sum_cost, 6),
+        "top_tools": top_tools,
+    }
+
+
 # Istanza globale condivisa
 trace_recorder = TraceRecorder()

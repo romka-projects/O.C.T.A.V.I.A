@@ -1793,6 +1793,24 @@ class DashboardServer:
                 "traces": items,
             })
 
+        @app.get("/api/traces/summary")
+        async def traces_summary_ep(req: Request, limit: int = 100):
+            """Restituisce il riepilogo X-Ray / CostComparison delle tracce recenti."""
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+
+            from core.trace_recorder import build_trace_summary, trace_recorder as default_recorder
+
+            recorder = self._trace_recorder or default_recorder
+            safe_limit = max(0, min(500, int(limit)))
+
+            def _load_summary() -> dict:
+                items = recorder.get_recent(limit=safe_limit)
+                return build_trace_summary(items)
+
+            summary = await asyncio.to_thread(_load_summary)
+            return JSONResponse({"ok": True, **summary})
+
         @app.get("/api/approvals/pending")
         async def approvals_pending_ep(req: Request):
             """Restituisce le richieste di approvazione remota in attesa e non scadute."""

@@ -23,6 +23,7 @@ from core.session_state import SessionState
 from core.trace_recorder import (
     TraceEvent,
     TraceRecorder,
+    build_trace_summary,
     estimate_cost_usd,
     extract_usage_tokens,
 )
@@ -278,5 +279,29 @@ def test_dashboard_traces_endpoint_auth_and_filters(tmp_path):
     assert mod_res.status_code == 200
     assert mod_res.json()["count"] == 1
     assert mod_res.json()["traces"][0]["model"] == "gemini-2.5-flash-lite"
+
+    # Endpoint /api/traces/summary (401 senza auth, 200 con auth + metriche X-Ray)
+    assert client.get("/api/traces/summary").status_code == 401
+    c3 = rec.start_trace("Locale Ollama", model="ollama:llama3.2")
+    rec.record_tool(c3, "web_search")
+    rec.finish_trace(c3, llm_ms=80.0, tokens_in=100, tokens_out=50, status="ok")
+
+    sum_res = client.get("/api/traces/summary?limit=100", headers=headers)
+    assert sum_res.status_code == 200
+    sbody = sum_res.json()
+    assert sbody["ok"] is True
+    assert sbody["total_requests"] == 3
+    assert sbody["error_count"] == 1
+    assert sbody["local_count"] == 1
+    assert sbody["cloud_count"] == 2
+    assert sbody["local_share_pct"] == 33.3
+    assert sbody["top_tools"][0] == {"name": "web_search", "count": 2}
+    assert build_trace_summary([])["total_requests"] == 0
+
+    # Verifica presenza tab X-Ray / Traces in dashboard/static/app.html
+    html = client.get("/").text
+    assert 'id="traces-panel"' in html
+    assert '/api/traces/summary' in html
+    assert 'refreshTraces' in html
 
     srv._pomodoro.reset()

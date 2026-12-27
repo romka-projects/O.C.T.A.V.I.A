@@ -427,7 +427,7 @@
       max-width: 1320px;
       margin: 0 auto;
       display: grid;
-      grid-template-columns: 1fr 1fr;
+      grid-template-columns: repeat(3, 1fr);
       gap: 10px;
       padding: 9px 16px;
     }
@@ -471,15 +471,95 @@
     /* ═══════════════════════════════════════════════════════════
        PANNELLO CONTROLLO REMOTO (RESPONSIVE HUD GRID)
        ═══════════════════════════════════════════════════════════ */
-    #remote-panel {
+    #remote-panel,
+    #traces-panel {
       display: none;
       flex: 1;
       overflow-y: auto;
       -webkit-overflow-scrolling: touch;
       padding: 18px 16px 26px;
     }
-    #remote-panel.active { display: block; }
+    #remote-panel.active,
+    #traces-panel.active { display: block; }
     #feed.hidden, .chips-bar.hidden { display: none; }
+
+    /* ── Traces / X-Ray Panel ── */
+    .traces-kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+      gap: 10px;
+    }
+    .traces-kpi {
+      padding: 12px 14px;
+      background: rgba(5, 13, 21, 0.84);
+      border: 1px solid var(--cyan-border);
+      clip-path: polygon(6px 0, calc(100% - 6px) 0, 100% 6px, 100% calc(100% - 6px), calc(100% - 6px) 100%, 6px 100%, 0 calc(100% - 6px), 0 6px);
+    }
+    .traces-kpi-lbl {
+      font-family: var(--font-hud);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 1px;
+      color: var(--cyan-muted);
+      margin-bottom: 4px;
+    }
+    .traces-kpi-val {
+      font-family: var(--font-hud);
+      font-size: 18px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      color: var(--text-bright);
+    }
+    .traces-kpi-val.is-cyan  { color: var(--cyan); }
+    .traces-kpi-val.is-green { color: var(--green); }
+    .traces-kpi-val.is-amber { color: var(--amber-bright); }
+    .traces-table-wrap {
+      overflow-x: auto;
+      border: 1px solid rgba(0, 229, 255, 0.16);
+      background: rgba(4, 11, 18, 0.85);
+    }
+    .traces-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+    }
+    .traces-table th {
+      text-align: left;
+      padding: 9px 10px;
+      font-family: var(--font-hud);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 1px;
+      text-transform: uppercase;
+      color: var(--cyan);
+      border-bottom: 1px solid rgba(0, 229, 255, 0.22);
+      white-space: nowrap;
+    }
+    .traces-table td {
+      padding: 8px 10px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+      color: var(--text-bright);
+      vertical-align: middle;
+    }
+    .traces-table tr:hover td {
+      background: rgba(0, 229, 255, 0.05);
+    }
+    .tr-mono {
+      font-family: var(--font-hud);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .tr-model-local { color: var(--green); font-weight: 700; }
+    .tr-model-cloud { color: var(--cyan); }
+    .tr-status-ok   { color: var(--green); font-weight: 700; }
+    .tr-status-err  { color: var(--red); font-weight: 700; }
+    .tr-prompt {
+      max-width: 280px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: var(--cyan-muted);
+    }
 
     .remote-container {
       max-width: 1320px;
@@ -1550,8 +1630,8 @@
        ═══════════════════════════════════════════════════════════ */
     @media (min-width: 860px) {
       .hdr-inner { padding: 12px 24px; }
-      .nav-tabs  { padding: 10px 24px; max-width: 560px; }
-      #remote-panel { padding: 22px 24px 30px; }
+      .nav-tabs  { padding: 10px 24px; max-width: 720px; }
+      #remote-panel, #traces-panel { padding: 22px 24px 30px; }
       .remote-container {
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 20px;
@@ -1672,6 +1752,9 @@
       </button>
       <button type="button" class="nav-tab" id="tab-chat" onclick="switchView('chat')">
         <span class="tab-dot">◉</span> Chat &amp; Voce
+      </button>
+      <button type="button" class="nav-tab" id="tab-traces" onclick="openTracesTab()">
+        <span class="tab-dot">◎</span> X-Ray / Traces
       </button>
     </div>
   </nav>
@@ -1933,6 +2016,69 @@
         </div>
       </div>
 
+    </div>
+  </section>
+
+  <!-- ═══════════════════════════════════════════════════════════
+       SEZIONE TRACES & X-RAY (TraceDebugger + XRayFooter)
+       ═══════════════════════════════════════════════════════════ -->
+  <section id="traces-panel" aria-label="Pannello Traces e X-Ray O.C.T.A.V.I.A.">
+    <div class="remote-container">
+      <div class="hud-card-frame span-full">
+        <div class="hud-card">
+          <div class="hud-card-hdr">
+            <span class="hud-card-title"><span class="glyph">◎</span> Traces &amp; X-Ray</span>
+            <div class="log-controls">
+              <button type="button" class="log-filter-btn active" data-trace-filter="all" onclick="setTraceFilter('all', this)">Tutti</button>
+              <button type="button" class="log-filter-btn" data-trace-filter="error" onclick="setTraceFilter('error', this)">Errori</button>
+              <button type="button" class="log-filter-btn" data-trace-filter="ollama" onclick="setTraceFilter('ollama', this)">Ollama</button>
+              <button type="button" class="log-filter-btn" onclick="refreshTraces()">⟳ Aggiorna</button>
+            </div>
+          </div>
+
+          <!-- Mini XRayFooter / CostComparison -->
+          <div id="traces-summary" class="traces-kpi-grid">
+            <div class="traces-kpi">
+              <div class="traces-kpi-lbl">RICHIESTE</div>
+              <div id="tr-total" class="traces-kpi-val is-cyan">-</div>
+            </div>
+            <div class="traces-kpi">
+              <div class="traces-kpi-lbl">LATENZA MEDIA</div>
+              <div id="tr-avg-ms" class="traces-kpi-val">-</div>
+            </div>
+            <div class="traces-kpi">
+              <div class="traces-kpi-lbl">LOCALE (OLLAMA)</div>
+              <div id="tr-local" class="traces-kpi-val is-green">-</div>
+            </div>
+            <div class="traces-kpi">
+              <div class="traces-kpi-lbl">COSTO STIMATO</div>
+              <div id="tr-cost" class="traces-kpi-val is-amber">-</div>
+            </div>
+          </div>
+
+          <div class="mod-pills" id="tr-top-tools"></div>
+
+          <!-- Tabella tracce recenti -->
+          <div class="traces-table-wrap">
+            <table class="traces-table">
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>Modello</th>
+                  <th>LLM (ms)</th>
+                  <th>Totale (ms)</th>
+                  <th>Tool</th>
+                  <th>Esito</th>
+                  <th>Prompt</th>
+                </tr>
+              </thead>
+              <tbody id="traces-tbody">
+                <tr><td colspan="7" style="padding:14px; color:var(--text-dim); text-align:center;">Nessuna traccia caricata.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
     </div>
   </section>
 
@@ -2898,19 +3044,103 @@
 
     // ── NAVIGAZIONE & TELEMETRIA OTTAGONALE ──────────────────────────────────
     let _activeView = 'remote';
+    let _traceFilter = 'all';
+
+    function openTracesTab() {
+      switchView('traces');
+    }
 
     function switchView(view) {
       _activeView = view;
       const isRemote = view === 'remote';
+      const isChat   = view === 'chat';
+      const isTraces = view === 'traces';
       document.getElementById('tab-remote').classList.toggle('active', isRemote);
-      document.getElementById('tab-chat').classList.toggle('active', !isRemote);
+      document.getElementById('tab-chat').classList.toggle('active', isChat);
+      const tabTraces = document.getElementById('tab-traces');
+      if (tabTraces) tabTraces.classList.toggle('active', isTraces);
       document.getElementById('remote-panel').classList.toggle('active', isRemote);
-      document.getElementById('feed').classList.toggle('hidden', isRemote);
-      document.getElementById('chips-bar').classList.toggle('hidden', isRemote);
+      const tracesPanel = document.getElementById('traces-panel');
+      if (tracesPanel) tracesPanel.classList.toggle('active', isTraces);
+      document.getElementById('feed').classList.toggle('hidden', !isChat);
+      document.getElementById('chips-bar').classList.toggle('hidden', !isChat);
       if (isRemote) {
         _pollTelemetry();
         _checkInitialMusicState();
         _fetchZoneState();
+      } else if (isTraces) {
+        refreshTraces();
+      }
+    }
+
+    function setTraceFilter(filter, btn) {
+      _traceFilter = filter;
+      document.querySelectorAll('.log-filter-btn[data-trace-filter]').forEach(b => b.classList.remove('active'));
+      if (btn) btn.classList.add('active');
+      refreshTraces();
+    }
+
+    async function refreshTraces() {
+      const tbody = document.getElementById('traces-tbody');
+      if (!tbody) return;
+      try {
+        let tracesUrl = '/api/traces?limit=50';
+        if (_traceFilter === 'error') tracesUrl += '&status=error';
+        else if (_traceFilter === 'ollama') tracesUrl += '&model=ollama';
+
+        const [tracesResp, summaryResp] = await Promise.all([
+          _authFetch(tracesUrl),
+          _authFetch('/api/traces/summary?limit=100')
+        ]);
+
+        if (summaryResp.ok) {
+          const s = await summaryResp.json();
+          document.getElementById('tr-total').textContent = `${s.total_requests ?? 0} (${s.error_rate_pct ?? 0}% err)`;
+          document.getElementById('tr-avg-ms').textContent = `${s.avg_total_ms ?? 0} ms`;
+          document.getElementById('tr-local').textContent = `${s.local_share_pct ?? 0}% (${s.local_count ?? 0}/${s.total_requests ?? 0})`;
+          document.getElementById('tr-cost').textContent = `$${Number(s.total_cost_usd || 0).toFixed(4)}`;
+
+          const toolsWrap = document.getElementById('tr-top-tools');
+          if (toolsWrap) {
+            const topTools = Array.isArray(s.top_tools) ? s.top_tools : [];
+            toolsWrap.innerHTML = topTools.map(
+              t => `<span class="mod-pill active">⚙ ${esc(t.name)}: ${esc(t.count)}</span>`
+            ).join('');
+          }
+        }
+
+        if (!tracesResp.ok) return;
+        const payload = await tracesResp.json();
+        const traces = Array.isArray(payload) ? payload : (Array.isArray(payload.traces) ? payload.traces : []);
+        if (traces.length === 0) {
+          tbody.innerHTML = '<tr><td colspan="7" style="padding:14px; color:var(--text-dim); text-align:center;">Nessuna traccia registrata.</td></tr>';
+          return;
+        }
+
+        tbody.innerHTML = traces.map(t => {
+          const isErr = t.status === 'error';
+          const statusCls = isErr ? 'tr-status-err' : 'tr-status-ok';
+          const modelStr = String(t.model || '-');
+          const modelCls = /ollama|local/i.test(modelStr) ? 'tr-model-local' : 'tr-model-cloud';
+          const tools = Array.isArray(t.tools_called) && t.tools_called.length
+            ? t.tools_called.map(esc).join(', ')
+            : '-';
+          const prompt = esc(t.prompt_preview || '');
+          const errTitle = t.error ? ` title="${esc(t.error)}"` : '';
+          return `
+            <tr>
+              <td class="tr-mono">${esc(t.trace_id || '-')}</td>
+              <td class="tr-mono ${modelCls}">${esc(modelStr)}</td>
+              <td class="tr-mono">${esc(t.llm_ms ?? 0)}</td>
+              <td class="tr-mono">${esc(t.total_ms ?? 0)}</td>
+              <td class="tr-mono">${tools}</td>
+              <td class="tr-mono ${statusCls}"${errTitle}>${esc(t.status || 'ok')}</td>
+              <td class="tr-prompt" title="${prompt}">${prompt || '-'}</td>
+            </tr>
+          `;
+        }).join('');
+      } catch (err) {
+        console.error('[Traces] Errore caricamento:', err);
       }
     }
 
@@ -2978,8 +3208,9 @@
     }
 
     setInterval(() => {
-      if (!document.hidden && _liveSyncEnabled && _activeView === 'remote') {
-        _pollTelemetry();
+      if (!document.hidden && _liveSyncEnabled) {
+        if (_activeView === 'remote') _pollTelemetry();
+        else if (_activeView === 'traces') refreshTraces();
       }
     }, 3000);
 

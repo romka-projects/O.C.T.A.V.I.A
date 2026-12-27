@@ -93,3 +93,16 @@ cd O.C.T.A.V.I.A
 python setup.py        # installs OS-specific dependencies
 python main.py
 ```
+
+---
+
+## 🔒 Your Data
+
+Everything stays on your machine. There is no external O.C.T.A.V.I.A. server, no telemetry, and no account.
+
+| Data | Location | Notes |
+| :--- | :--- | :--- |
+| **API keys & plugin credentials** | `config/api_keys.json` / `config/secrets.json` | Plaintext. Treat it like a password file. Never commit it publicly (excluded in `.gitignore`). |
+| **Dashboard TLS certificate & key** | `config/certs/` | Generated locally, self-signed, never leaves your machine. |
+| **Long-term memory** | `memory/long_term.json` | Delete the file to clear stored facts. |
+

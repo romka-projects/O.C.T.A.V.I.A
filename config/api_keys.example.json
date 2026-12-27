@@ -1,0 +1,32 @@
+{
+    "gemini_api_key": "YOUR_API_KEY_HERE",
+    "os_system": "windows",
+    "assistant_name": "Octavia",
+    "user_name": "",
+    "ui_color": "#6a0dad",
+    "camera_index": 0,
+    "compact_hud_mode": "core",
+    "hud_style": "quantum",
+    "bg_style": "opaque",
+    "fx_crt_scanlines": true,
+    "fx_floating_particles": true,
+    "theme_time_mode": true,
+    "theme_sys_alerts": true,
+    "fx_glass_shadows": false,
+    "fx_circular_waveform": false,
+    "visual_fx": {
+        "fx_crt_scanlines": true,
+        "fx_floating_particles": true,
+        "theme_time_mode": true,
+        "theme_sys_alerts": true,
+        "fx_glass_shadows": false,
+        "fx_circular_waveform": false
+    },
+    "input_device": "",
+    "output_device": "",
+    "zone_timer_style": "cyber_blocks",
+    "music_widget_pos": [
+        100,
+        100
+    ]
+}

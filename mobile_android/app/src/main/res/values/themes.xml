@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.OctaviaRemote" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/octavia_obsidian</item>
+        <item name="android:statusBarColor">@color/octavia_obsidian</item>
+        <item name="android:navigationBarColor">@color/octavia_obsidian</item>
+    </style>
+
+    <style name="Theme.OctaviaRemote.Transparent" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowContentOverlay">@null</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+    </style>
+</resources>

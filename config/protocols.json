@@ -1,0 +1,153 @@
+{
+  "version": 1,
+  "protocols": {
+    "studio": {
+      "description": "Modalita studio profondo: Focus su SessionState, Pomodoro Z.O.N.E. 50 min, musica strumentale lo-fi, HUD compatto e chiusura app di distrazione.",
+      "aliases": [
+        "protocollo studio",
+        "focus",
+        "deep work",
+        "modalita studio"
+      ],
+      "steps": [
+        {
+          "type": "session_mode",
+          "focus_mode": true,
+          "study_mode": true,
+          "protocol": "studio"
+        },
+        {
+          "type": "pomodoro",
+          "action": "start",
+          "mode": "intense",
+          "duration_minutes": 50
+        },
+        {
+          "type": "music",
+          "action": "play",
+          "query": "lofi instrumental study beats"
+        },
+        {
+          "type": "hud",
+          "mode": "compact"
+        },
+        {
+          "type": "close_apps",
+          "apps": [
+            "Discord",
+            "WhatsApp",
+            "Telegram",
+            "Steam",
+            "Instagram",
+            "TikTok"
+          ]
+        }
+      ]
+    },
+    "dev": {
+      "description": "Ambiente di sviluppo: apre VS Code sul workspace corrente, verifica lo stato del server dashboard e imposta l'HUD in modalita compatta.",
+      "aliases": [
+        "protocollo dev",
+        "sviluppo",
+        "coding",
+        "programmazione"
+      ],
+      "steps": [
+        {
+          "type": "session_mode",
+          "focus_mode": true,
+          "study_mode": false,
+          "protocol": "dev"
+        },
+        {
+          "type": "open_app",
+          "app_name": "vscode",
+          "use_workspace": true
+        },
+        {
+          "type": "dashboard_status",
+          "port": 8000
+        },
+        {
+          "type": "hud",
+          "mode": "compact"
+        }
+      ]
+    },
+    "focus_autopilot": {
+      "description": "Focus Autopilot completo: Z.O.N.E. 50 min, musica focus a volume soft, coda silenziosa ProactiveEngine, HUD compatto e sincronizzazione stato remoto.",
+      "aliases": [
+        "sessione profonda",
+        "avvia sessione profonda",
+        "focus autopilot",
+        "autopilota focus"
+      ],
+      "steps": [
+        {
+          "type": "session_mode",
+          "focus_mode": true,
+          "study_mode": true,
+          "protocol": "focus_autopilot"
+        },
+        {
+          "type": "proactive_quiet",
+          "enabled": true
+        },
+        {
+          "type": "pomodoro",
+          "action": "start",
+          "mode": "intense",
+          "duration_minutes": 50
+        },
+        {
+          "type": "music",
+          "action": "play",
+          "query": "deep focus ambient instrumental",
+          "volume": 30
+        },
+        {
+          "type": "hud",
+          "mode": "compact"
+        }
+      ]
+    },
+    "standby": {
+      "description": "Pausa operativa: mette in pausa musica e timer Pomodoro, ripristina notifiche e HUD normale e conferma vocalmente.",
+      "aliases": [
+        "protocollo standby",
+        "pausa",
+        "riposo",
+        "fine sessione"
+      ],
+      "steps": [
+        {
+          "type": "music",
+          "action": "pause"
+        },
+        {
+          "type": "pomodoro",
+          "action": "pause"
+        },
+        {
+          "type": "proactive_quiet",
+          "enabled": false,
+          "show_summary": true
+        },
+        {
+          "type": "session_mode",
+          "focus_mode": false,
+          "study_mode": false,
+          "protocol": ""
+        },
+        {
+          "type": "hud",
+          "mode": "normal"
+        },
+        {
+          "type": "speak",
+          "text": "Protocollo Standby attivato. Musica e timer in pausa, HUD ripristinato."
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "name": "O.C.T.A.V.I.A. — Controllo Remoto",
+  "short_name": "O.C.T.A.V.I.A.",
+  "description": "Controllo Remoto e Assistente Vocale O.C.T.A.V.I.A.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#00060a",
+  "theme_color": "#00060a",
+  "icons": [
+    {
+      "src": "/icon.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

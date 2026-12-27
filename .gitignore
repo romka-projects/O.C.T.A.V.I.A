@@ -1,0 +1,83 @@
+# ── MARK LV — what never belongs in the repository ──────────────────────────
+# Everything listed here is created by the app on first run. A fresh clone with
+# none of it present boots straight to the setup screen, which is the intended
+# first experience — so nothing here needs to be committed, and some of it must
+# never be.
+
+# ── Secrets. Committing any of these publishes them. ──────────────────────────
+# Gemini API key, dashboard PIN, plus per-plugin credentials & local prefs
+config/api_keys.json
+config/secrets.json
+config/preferences.json
+# Dashboard TLS private key and certificate
+config/certs/
+config/certs/*.key
+config/certs/*.crt
+# Linked WhatsApp session
+config/whatsapp_web/
+# Google OAuth tokens, keys, keystores and client secrets (Gmail / Calendar plugins)
+**/token*.json
+**/client_secret*.json
+*credentials*.json
+*.key
+*.pem
+*.p12
+*.jks
+*.keystore
+.env
+.env.*
+
+# ── Personal data the assistant accumulates about you ─────────────────────────
+memory/long_term.json
+memory/system_state.json
+memory/vault/
+memory/study_cache/
+memory/*.db
+memory/.vector_cache/
+focus_status.txt
+
+# ── Python build & test noise ─────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+build/
+dist/
+*.egg-info/
+.eggs/
+.pytest_cache/
+
+# ── Virtual environments & dependencies ───────────────────────────────────────
+.venv/
+venv/
+env/
+ENV/
+node_modules/
+
+# ── Android / Gradle ──────────────────────────────────────────────────────────
+.gradle/
+mobile_android/.gradle/
+local.properties
+mobile_android/local.properties
+mobile_android/**/build/
+*.apk
+*.aab
+*.dex
+
+# ── Editors and operating systems ─────────────────────────────────────────────
+.vscode/
+.idea/
+*.swp
+*.bak
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ── Runtime output & scratchpad ───────────────────────────────────────────────
+*.log
+*.tmp
+octavia_error.log
+logs/
+downloads/
+screenshots/
+scratch/

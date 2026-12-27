@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Octavia Remote</string>
+    <string name="share_target_label">Invia a Octavia</string>
+    <string name="tile_label">Octavia Z.O.N.E.</string>
+</resources>

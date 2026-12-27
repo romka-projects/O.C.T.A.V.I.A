@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="octavia_obsidian">#00060A</color>
+    <color name="octavia_surface">#08111B</color>
+    <color name="octavia_cyan">#00E5FF</color>
+    <color name="octavia_emerald">#00FF88</color>
+    <color name="octavia_violet">#FFA500</color>
+    <color name="octavia_amber">#FF8C00</color>
+    <color name="octavia_crimson">#FF3355</color>
+</resources>

@@ -1,4 +1,4 @@
-# ⚙️ O.C.T.A.V.I.A. — HOUSE PARTY
+# ⚙️ O.C.T.A.V.I.A. — House Party
 **The Ultimate Cross-Platform Personal AI Assistant — By romka**
 
 A real-time voice AI that can hear, see, speak, and control your computer — on Windows, macOS, and Linux. Built around the Gemini Live API for native audio streaming, with local **Ollama fallback**, an optional **native Android companion app (`Octavia Remote`)**, and full digital autonomy with zero subscriptions.
@@ -9,7 +9,7 @@ A real-time voice AI that can hear, see, speak, and control your computer — on
 
 **House Party** is the release where everything stops living in isolation and starts talking to each other: the desktop HUD, the **X-Ray / Traces** dashboard, external **MCP servers**, local **Ollama** fallback, and the native **Android companion app**.
 
-Say *"play the new Dune trailer"* and the video appears right where the avatar was inside the HUD — muted by default until you ask for sound. A YouTube link, a local file, a direct URL, or a spoken search query all land in the same surface, and O.C.T.A.V.I.A. acknowledges immediately before the picture arrives instead of leaving you in silence.
+Say *"play the new Dune trailer"* and the video appears right at the center of the HUD in place of the **Quantum Core (d8)** during playback — muted by default until you ask for sound. A YouTube link, a local file, a direct URL, or a spoken search query all land in the same surface, and O.C.T.A.V.I.A. acknowledges immediately before the picture arrives instead of leaving you in silence.
 
 Underneath, requests flow through a unified **`core/model_router.py`** with automatic fallback to local **Ollama** when cloud models hit quotas, time out, or go offline. Every outgoing prompt can pass through a lightweight **Data Boundary Scanner** (`core/data_boundary.py`) that detects and redacts API keys, tokens, and credentials before anything leaves your machine.
 
@@ -22,7 +22,7 @@ On top of the core desktop assistant, **House Party** brings together full **obs
 ### Core & Voice
 | Feature | Description |
 | :--- | :--- |
-| **🧑‍🎤 Holographic Avatar & Lip-Sync** | Animated software-rendered HUD core/avatar with viseme lip-sync (`core/viseme.py`), facial acting, blinking, and status-driven gaze |
+| **💠 Quantum Core (d8) & Reactive HUD** | Software-rendered 3D geometric **Quantum Core (d8)** (`ui_components/quantum_core.py`) and reactive HUD (`ui_components/canvas.py`) responding in real time to live audio and assistant state |
 | **🎙️ Real-Time Voice & Wake Word** | Native audio streaming via Gemini Live API, local wake-word detection (`core/wake_word.py`), global Push-to-Talk (`core/hotkey.py`), and self-echo guard (`core/echo.py`) |
 | **🎧 Live Audio & Voices** | Audio device picker (`core/audio_devices.py`), switchable Gemini/Edge voices, and instant context-aware acknowledgment before longer tasks |
 | **♾️ Continuous Memory & Undo** | Recallable persistent memory (`memory/`), semantic index, session summaries, folder memory, and undo (`core/undo.py`) for file operations and setting changes |
@@ -31,7 +31,7 @@ On top of the core desktop assistant, **House Party** brings together full **obs
 ### Desktop Control, Study & Entertainment
 | Feature | Description |
 | :--- | :--- |
-| **📺 Video on the HUD** | Plays YouTube, local files, or direct video URLs where the avatar sits; starts muted, auto-mutes the mic when video sound is enabled, and syncs separate YouTube audio/video streams |
+| **📺 Video on the HUD** | Plays YouTube, local files, or direct video URLs at the center of the HUD in place of the **Quantum Core** during playback; starts muted, auto-mutes the mic when video sound is enabled, and syncs separate YouTube audio/video streams |
 | **🖥️ System & Browser Control** | Launch apps, adjust system settings, manage desktop windows, read/summarize local files, navigate the browser, and send messages |
 | **🎵 Integrated Music Engine** | Built-in `music_engine/` with streaming, YouTube Music lookup, and synced lyrics |
 | **📚 Study Suite & S.T.R.A.T.O.S.** | Biology study helpers, study package generator, spaced repetition (`core/spaced_repetition.py`), Pomodoro timer, and the integrated **S.T.R.A.T.O.S.** chess module (`ui_components/stratos/`) |
@@ -88,8 +88,8 @@ All bundled skills live in `actions/` and are auto-discovered at launch:
 ## ⚡ Quick Start
 
 ```bash
-git clone https://github.com/romka-projects/O.C.T.A.V.I.A.git
-cd O.C.T.A.V.I.A
+git clone https://github.com/romka-projects/o.c.t.a.v.i.a.git
+cd o.c.t.a.v.i.a
 python setup.py        # installs OS-specific dependencies
 python main.py
 ```

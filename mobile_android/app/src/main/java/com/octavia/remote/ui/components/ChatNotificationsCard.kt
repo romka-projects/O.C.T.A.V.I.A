@@ -38,7 +38,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.octavia.remote.network.ChatMessageItem
 import com.octavia.remote.network.NotificationItem
-import com.octavia.remote.network.PendingApprovalItem
 import com.octavia.remote.ui.theme.OctaviaAmber
 import com.octavia.remote.ui.theme.OctaviaAmberBg
 import com.octavia.remote.ui.theme.OctaviaAmberBorder
@@ -67,21 +66,12 @@ fun StackedChannelsSection(
     onToggleNotificationsCollapsed: () -> Unit,
     onClearNotifications: () -> Unit,
     onToggleChatVisibility: () -> Unit,
-    pendingApprovals: List<PendingApprovalItem> = emptyList(),
-    onResolveApproval: (String, Boolean) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        if (pendingApprovals.isNotEmpty()) {
-            PendingApprovalsCard(
-                approvals = pendingApprovals,
-                onResolve = onResolveApproval
-            )
-        }
-
         NotificationFeedCard(
             notifications = notifications,
             unreadCount = unreadNotifications,
@@ -95,111 +85,6 @@ fun StackedChannelsSection(
             isChatVisible = isChatVisible,
             onToggleChatVisibility = onToggleChatVisibility
         )
-    }
-}
-
-@Composable
-fun PendingApprovalsCard(
-    approvals: List<PendingApprovalItem>,
-    onResolve: (String, Boolean) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    OctaviaChamferedPanel(
-        modifier = modifier,
-        active = true,
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text(
-                text = "◈",
-                style = MaterialTheme.typography.titleSmall,
-                color = OctaviaCrimson
-            )
-            Text(
-                text = "APPROVAZIONI IN ATTESA",
-                style = MaterialTheme.typography.titleSmall,
-                color = OctaviaAmberBright
-            )
-            OctaviaHudBadge(
-                text = approvals.size.toString(),
-                color = OctaviaCrimson
-            )
-        }
-
-        approvals.forEach { item ->
-            val cardShape = CutCornerShape(6.dp)
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(cardShape)
-                    .background(OctaviaSurface)
-                    .border(1.dp, OctaviaAmberBorder, cardShape)
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = item.action,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = OctaviaTextPrimary
-                    )
-                    if (item.remainingSeconds > 0) {
-                        Text(
-                            text = "${item.remainingSeconds}s",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = OctaviaAmber
-                        )
-                    }
-                }
-                if (item.details.isNotBlank()) {
-                    Text(
-                        text = item.details,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = OctaviaTextMuted
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    OctaviaChamferedButton(
-                        onClick = { onResolve(item.requestId, true) },
-                        accent = HudButtonAccent.CYAN,
-                        minHeight = 36.dp,
-                        chamfer = 5.dp,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(
-                            text = "APPROVA",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = OctaviaEmerald
-                        )
-                    }
-                    OctaviaChamferedButton(
-                        onClick = { onResolve(item.requestId, false) },
-                        accent = HudButtonAccent.DANGER,
-                        minHeight = 36.dp,
-                        chamfer = 5.dp,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(
-                            text = "RIFIUTA",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = OctaviaCrimson
-                        )
-                    }
-                }
-            }
-        }
     }
 }
 

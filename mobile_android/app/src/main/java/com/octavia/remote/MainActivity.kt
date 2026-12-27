@@ -37,6 +37,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.octavia.remote.network.ConnectionMode
 import com.octavia.remote.ui.OctaviaUiState
 import com.octavia.remote.ui.OctaviaViewModel
+import com.octavia.remote.ui.components.ApprovalBannerCard
 import com.octavia.remote.ui.components.ConnectionHeader
 import com.octavia.remote.ui.components.MediaControllerCard
 import com.octavia.remote.ui.components.PairingScreen
@@ -231,6 +232,11 @@ private fun OctaviaRemoteHudScreen(
                         onPair = onPair
                     )
                 } else {
+                    ApprovalBannerCard(
+                        approvals = state.pendingApprovals,
+                        onResolve = onResolveApproval
+                    )
+
                     TelemetryCard(telemetry = state.telemetry)
 
                     MediaControllerCard(
@@ -257,9 +263,7 @@ private fun OctaviaRemoteHudScreen(
                         isChatVisible = state.isChatVisible,
                         onToggleNotificationsCollapsed = onToggleNotificationsCollapsed,
                         onClearNotifications = onClearNotifications,
-                        onToggleChatVisibility = onToggleChatVisibility,
-                        pendingApprovals = state.pendingApprovals,
-                        onResolveApproval = onResolveApproval
+                        onToggleChatVisibility = onToggleChatVisibility
                     )
 
                     QuickCommandBar(

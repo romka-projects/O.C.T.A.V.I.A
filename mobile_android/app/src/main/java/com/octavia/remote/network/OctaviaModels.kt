@@ -112,10 +112,17 @@ data class NotificationItem(
     val ts: String = ""
 )
 
-data class PendingApprovalItem(
-    val requestId: String,
+data class PendingApproval(
+    val request_id: String,
     val action: String,
     val details: String = "",
-    val remainingSeconds: Int = 0
+    val created_at: Double = 0.0,
+    val expires_at: Double = 0.0,
+    val status: String = "pending"
+)
+
+data class ApprovalResolveRequest(
+    val approved: Boolean,
+    val resolved_by: String = "android"
 )
 

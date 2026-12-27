@@ -236,7 +236,7 @@ class OctaviaApiClient(
             json.optBoolean("cleared", true)
         }
 
-    suspend fun getPendingApprovals(server: DiscoveredServer): Result<List<PendingApprovalItem>> =
+    suspend fun getPendingApprovals(server: DiscoveredServer): Result<List<PendingApproval>> =
         authorizedGet(server, "/api/approvals/pending") { json ->
             val arr = json.optJSONArray("approvals")
             buildList {
@@ -246,11 +246,13 @@ class OctaviaApiClient(
                         val reqId = obj.optString("request_id", "").trim()
                         if (reqId.isEmpty()) continue
                         add(
-                            PendingApprovalItem(
-                                requestId = reqId,
+                            PendingApproval(
+                                request_id = reqId,
                                 action = obj.optString("action", "Azione critica"),
                                 details = obj.optString("details", ""),
-                                remainingSeconds = obj.optInt("remaining_seconds", 0)
+                                created_at = obj.optDouble("created_at", 0.0),
+                                expires_at = obj.optDouble("expires_at", 0.0),
+                                status = obj.optString("status", "pending")
                             )
                         )
                     }
@@ -263,9 +265,10 @@ class OctaviaApiClient(
         requestId: String,
         approved: Boolean
     ): Result<Boolean> {
+        val reqPayload = ApprovalResolveRequest(approved = approved, resolved_by = "android")
         val body = JSONObject().apply {
-            put("approved", approved)
-            put("resolved_by", "android_remote")
+            put("approved", reqPayload.approved)
+            put("resolved_by", reqPayload.resolved_by)
         }
         return authorizedPost(server, "/api/approvals/$requestId/resolve", body) { json ->
             json.optBoolean("ok", true)

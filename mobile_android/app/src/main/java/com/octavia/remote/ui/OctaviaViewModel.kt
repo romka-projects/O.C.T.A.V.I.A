@@ -12,7 +12,7 @@ import com.octavia.remote.network.FeedTab
 import com.octavia.remote.network.HealthCheckResult
 import com.octavia.remote.network.MediaState
 import com.octavia.remote.network.NotificationItem
-import com.octavia.remote.network.PendingApprovalItem
+import com.octavia.remote.network.PendingApproval
 import com.octavia.remote.network.TelemetryData
 import com.octavia.remote.network.UnauthorizedException
 import com.octavia.remote.network.ZoneState
@@ -48,7 +48,7 @@ data class OctaviaUiState(
     val isChatVisible: Boolean = true,
     val chatMessages: List<ChatMessageItem> = emptyList(),
     val notifications: List<NotificationItem> = emptyList(),
-    val pendingApprovals: List<PendingApprovalItem> = emptyList(),
+    val pendingApprovals: List<PendingApproval> = emptyList(),
     val unreadNotifications: Int = 0,
     val statusBanner: String? = null
 ) {
@@ -283,7 +283,7 @@ class OctaviaViewModel(application: Application) : AndroidViewModel(application)
                 onSuccess = {
                     _uiState.update { state ->
                         state.copy(
-                            pendingApprovals = state.pendingApprovals.filterNot { it.requestId == requestId }
+                            pendingApprovals = state.pendingApprovals.filterNot { it.request_id == requestId }
                         )
                     }
                     showBanner(if (approved) "Azione approvata da remoto." else "Azione rifiutata.")
@@ -404,13 +404,16 @@ class OctaviaViewModel(application: Application) : AndroidViewModel(application)
                     if (type == "approval_requested") {
                         val reqId = obj.optString("request_id", "").trim()
                         if (reqId.isNotEmpty()) {
-                            val item = PendingApprovalItem(
-                                requestId = reqId,
+                            val item = PendingApproval(
+                                request_id = reqId,
                                 action = obj.optString("action", "Azione critica"),
-                                details = obj.optString("details", "")
+                                details = obj.optString("details", ""),
+                                created_at = obj.optDouble("created_at", 0.0),
+                                expires_at = obj.optDouble("expires_at", 0.0),
+                                status = obj.optString("status", "pending")
                             )
                             _uiState.update { state ->
-                                val filtered = state.pendingApprovals.filterNot { it.requestId == reqId }
+                                val filtered = state.pendingApprovals.filterNot { it.request_id == reqId }
                                 state.copy(pendingApprovals = filtered + item)
                             }
                         }
@@ -421,7 +424,7 @@ class OctaviaViewModel(application: Application) : AndroidViewModel(application)
                         if (reqId.isNotEmpty()) {
                             _uiState.update { state ->
                                 state.copy(
-                                    pendingApprovals = state.pendingApprovals.filterNot { it.requestId == reqId }
+                                    pendingApprovals = state.pendingApprovals.filterNot { it.request_id == reqId }
                                 )
                             }
                         }

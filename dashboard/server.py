@@ -488,6 +488,8 @@ class DashboardServer:
         self._pomodoro                    = PomodoroEngine()
         self._trace_recorder              = None
         self._approval_bridge             = None
+        self._pilot_waiters: dict[str, asyncio.Future] = {}
+        self._pilot_history: list[dict]   = []
         self._login_html                  = _read("login.html")
         self._app_html                    = _read("app.html")
         self.app                          = self._build_app()
@@ -499,6 +501,76 @@ class DashboardServer:
     def set_approval_bridge(self, bridge) -> None:
         """Collega un'istanza specifica di RemoteApprovalBridge alla dashboard (utile anche nei test)."""
         self._approval_bridge = bridge
+
+    async def send_pilot_action(
+        self,
+        action: str,
+        target: str = "",
+        timeout_sec: float = 12.0,
+    ) -> dict:
+        """
+        Invia un comando `pilot_action` ai client WebSocket Android connessi e attende
+        il corrispondente messaggio `pilot_result` entro `timeout_sec`.
+        """
+        allowed = {"click_text", "scroll_down", "scroll_up", "go_home", "go_back", "read_screen"}
+        clean_action = str(action or "").strip().lower()
+        clean_target = str(target or "").strip()
+        if clean_action not in allowed:
+            return {"ok": False, "action": clean_action, "output": f"Azione Pilot non supportata: {clean_action}"}
+
+        clients = list(self._clients)
+        if not clients:
+            return {"ok": False, "action": clean_action, "output": "Nessuno smartphone Android connesso via WebSocket."}
+
+        action_id = secrets.token_hex(4)
+        loop = asyncio.get_running_loop()
+        fut: asyncio.Future = loop.create_future()
+        self._pilot_waiters[action_id] = fut
+
+        payload = {
+            "type": "pilot_action",
+            "action_id": action_id,
+            "action": clean_action,
+            "target": clean_target,
+        }
+        dead: set[WebSocket] = set()
+        sent_any = False
+        for ws in clients:
+            try:
+                await asyncio.wait_for(ws.send_json(payload), timeout=3.0)
+                sent_any = True
+            except Exception:
+                dead.add(ws)
+        self._clients -= dead
+
+        if not sent_any:
+            self._pilot_waiters.pop(action_id, None)
+            return {"ok": False, "action_id": action_id, "action": clean_action, "output": "Impossibile inviare il comando allo smartphone."}
+
+        try:
+            res = await asyncio.wait_for(fut, timeout=max(1.0, float(timeout_sec)))
+            record = {
+                "ok": bool(res.get("ok", False)),
+                "action_id": action_id,
+                "action": clean_action,
+                "target": clean_target,
+                "output": str(res.get("output") or ""),
+            }
+        except asyncio.TimeoutError:
+            record = {
+                "ok": False,
+                "action_id": action_id,
+                "action": clean_action,
+                "target": clean_target,
+                "output": "Timeout: nessuna risposta dallo smartphone Android (verifica che Pilot Mode sia attivo).",
+            }
+        finally:
+            self._pilot_waiters.pop(action_id, None)
+
+        self._pilot_history.append(record)
+        if len(self._pilot_history) > 30:
+            self._pilot_history = self._pilot_history[-30:]
+        return record
 
     @staticmethod
     def _hash_device_token(dev_tok: str) -> str:
@@ -1173,13 +1245,19 @@ class DashboardServer:
             try:
                 while True:
                     data = await websocket.receive_json()
-                    if data.get("type") == "command":
+                    msg_type = str(data.get("type") or "").strip().lower()
+                    if msg_type == "command":
                         enc = data.get("enc", "")
                         t   = self._decrypt(tok, enc) if enc else (data.get("text") or "").strip()
                         if t:
                             await self._command_queue.put(t)
                             if self._wake_callback:
                                 self._wake_callback()
+                    elif msg_type == "pilot_result":
+                        aid = str(data.get("action_id") or "").strip()
+                        fut = self._pilot_waiters.get(aid)
+                        if fut is not None and not fut.done():
+                            fut.set_result(data)
             except WebSocketDisconnect:
                 pass
             finally:
@@ -1869,6 +1947,30 @@ class DashboardServer:
                 "status": status_lbl,
                 "resolved_by": resolved_by,
             })
+
+        @app.post("/api/pilot/action")
+        async def pilot_action_ep(req: Request):
+            """Invia un'azione Pilot Mode allo smartphone Android connesso via WebSocket."""
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            try:
+                body = await req.json()
+            except Exception:
+                return JSONResponse({"ok": False, "error": "Payload JSON non valido"}, status_code=400)
+
+            action = str(body.get("action") or "").strip().lower()
+            target = str(body.get("target") or "").strip()
+            timeout_sec = float(body.get("timeout_sec") or 10.0)
+            allowed = {"click_text", "scroll_down", "scroll_up", "go_home", "go_back", "read_screen"}
+            if action not in allowed:
+                return JSONResponse(
+                    {"ok": False, "error": f"Azione Pilot non valida: '{action}'"},
+                    status_code=400,
+                )
+
+            res = await self.send_pilot_action(action=action, target=target, timeout_sec=min(30.0, max(1.0, timeout_sec)))
+            status_code = 200 if res.get("ok") else 503
+            return JSONResponse(res, status_code=status_code)
 
         return app
 

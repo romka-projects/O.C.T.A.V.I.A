@@ -6,6 +6,7 @@ Ottimizzato con caching in RAM per abbattere i tempi di I/O e la latenza di avvi
 from __future__ import annotations
 
 import json
+import os
 import platform as _platform
 from datetime import datetime
 from pathlib import Path
@@ -13,10 +14,14 @@ from typing import Any
 
 from google.genai import types
 
+from core.persona_loader import PersonaLoader, persona_loader
 from memory.config_manager import (
+    DEFAULT_PERSONA,
+    get_active_persona,
     get_media_resolution,
     get_proactive_audio_enabled,
     get_turn_tuning,
+    save_active_persona,
 )
 from memory.memory_manager import (
     format_identity_for_prompt,
@@ -30,6 +35,7 @@ def get_base_dir() -> Path:
 BASE_DIR        = get_base_dir()
 API_CONFIG_PATH = BASE_DIR / "config" / "api_keys.json"
 PROMPT_PATH     = BASE_DIR / "core" / "prompt.txt"
+PERSONAS_DIR    = BASE_DIR / "config" / "personas"
 
 LIVE_MODEL          = "models/gemini-3.1-flash-live-preview"
 DEFAULT_LIVE_VOICE  = "Aoede"
@@ -168,6 +174,37 @@ def load_system_prompt() -> str:
     )
 
 
+def _sanitize_persona_name(name: str | None) -> str:
+    raw = str(name or "").strip().lower()
+    cleaned = "".join(ch for ch in raw if ch.isalnum() or ch in ("_", "-"))
+    return cleaned or DEFAULT_PERSONA
+
+
+def list_personas(personas_dir: Path | None = None) -> list[str]:
+    """Elenca i nomi delle personas disponibili in `config/personas/*.md`."""
+    loader = PersonaLoader(personas_dir=personas_dir) if personas_dir is not None else persona_loader
+    return loader.list_personas()
+
+
+def load_persona_prompt(
+    name: str | None = None,
+    *,
+    personas_dir: Path | None = None,
+) -> tuple[str, str]:
+    """
+    Delega a `PersonaLoader` il caricamento del file Markdown della persona attiva
+    con fallback sicuro su `octavia.md` o stringa vuota.
+    Restituisce `(nome_risolto, contenuto_markdown)`.
+    """
+    pdir = Path(personas_dir) if personas_dir is not None else persona_loader.personas_dir
+    requested = _sanitize_persona_name(name) if name is not None else get_active_persona()
+    loader = PersonaLoader(personas_dir=pdir, default_persona=DEFAULT_PERSONA)
+    if loader.set_persona(requested):
+        return loader.active_persona, loader.load_active_prompt()
+    loader.set_persona(DEFAULT_PERSONA)
+    return DEFAULT_PERSONA, loader.load_active_prompt()
+
+
 class PromptBuilder:
     """Costruisce le istruzioni di sistema e LiveConnectConfig per la sessione Gemini."""
 
@@ -176,10 +213,27 @@ class PromptBuilder:
         assistant_name: str = "Octavia",
         semantic_index: Any = None,
         awareness_tracker: Any = None,
+        persona: str | None = None,
     ):
         self.assistant_name = assistant_name
         self._semantic_index = semantic_index
         self._awareness_tracker = awareness_tracker
+        self._persona: str | None = _sanitize_persona_name(persona) if persona else None
+
+    def get_persona(self) -> str:
+        """Restituisce la persona attiva (override runtime → env → preferences → 'octavia')."""
+        return self._persona or get_active_persona()
+
+    def set_persona(self, name: str, *, persist: bool = False) -> str:
+        """Imposta la persona attiva a runtime (e opzionalmente la salva in `preferences.json`)."""
+        clean = _sanitize_persona_name(name)
+        if persona_loader.set_persona(clean):
+            self._persona = persona_loader.active_persona
+        else:
+            self._persona = DEFAULT_PERSONA
+        if persist:
+            save_active_persona(self._persona)
+        return self._persona
 
     def retrieve_relevant_context(self, query: str, top_k: int = 5) -> str:
         """
@@ -198,6 +252,7 @@ class PromptBuilder:
         query: str = "",
         top_k: int = 5,
         awareness_context: str = "",
+        persona: str | None = None,
     ) -> types.LiveConnectConfig:
         _cfg = _load_cached_config()
         self.assistant_name = (_cfg.get("assistant_name") or "Octavia").strip()
@@ -234,15 +289,28 @@ class PromptBuilder:
             (d.get("name") if isinstance(d, dict) else getattr(d, "name", ""))
             for d in tool_declarations
         }
+        platform_str = f"{_platform.system()} {_platform.release()}".strip()
         sys_prompt = render_prompt(sys_prompt, {
             "assistant_name": self.assistant_name,
-            "platform": f"{_platform.system()} {_platform.release()}".strip(),
+            "user_name": user_label,
+            "platform": platform_str,
             "capabilities": describe_tools(tool_declarations),
             "limits": describe_limits(
                 has_vision="screen_process" in names,
                 has_mic=True,
             ),
         })
+
+        selected_persona = _sanitize_persona_name(persona) if persona else self._persona
+        persona_name, persona_raw = load_persona_prompt(selected_persona)
+        persona_ctx = ""
+        if persona_raw:
+            rendered_persona = render_prompt(persona_raw, {
+                "assistant_name": self.assistant_name,
+                "user_name": user_label,
+                "platform": platform_str,
+            })
+            persona_ctx = f"\n[STILE E PERSONA ATTIVA: {persona_name}]\n{rendered_persona}\n"
 
         awareness_ctx = (awareness_context or "").strip()
         if not awareness_ctx:
@@ -267,6 +335,8 @@ class PromptBuilder:
         if rag_ctx:
             parts.append(rag_ctx)
         parts.append(sys_prompt)
+        if persona_ctx:
+            parts.append(persona_ctx)
 
         cfg: dict[str, Any] = dict(
             response_modalities=["AUDIO"],

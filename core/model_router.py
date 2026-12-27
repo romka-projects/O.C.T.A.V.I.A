@@ -22,6 +22,7 @@ class ModelRouter:
         ollama_model: Optional[str] = None,
         timeout_sec: float = 45.0,
         offline_mode: bool = False,
+        route_sensitive_to_local: bool = True,
     ):
         self.ollama_url = (
             ollama_url
@@ -36,6 +37,7 @@ class ModelRouter:
         self.offline_mode = offline_mode or (
             os.getenv("OCTAVIA_OFFLINE", "").lower() in ("1", "true", "yes")
         )
+        self.route_sensitive_to_local = route_sensitive_to_local
 
     def call_ollama_with_usage(
         self,
@@ -109,6 +111,16 @@ class ModelRouter:
         Restituisce: (testo_risposta, modello_usato) -> es. ("Ciao!", "gemini") o ("Ciao!", "ollama:llama3.2")
         """
         use_offline = force_offline or self.offline_mode
+
+        if not use_offline and self.route_sensitive_to_local:
+            from core.data_boundary import data_boundary
+
+            has_sensitive = data_boundary.has_sensitive_data(prompt) or (
+                bool(system_prompt) and data_boundary.has_sensitive_data(system_prompt or "")
+            )
+            if has_sensitive and self.is_ollama_available():
+                print("[DataBoundary] Dati sensibili rilevati -> routing locale automatico su Ollama.")
+                use_offline = True
 
         if not use_offline:
             try:

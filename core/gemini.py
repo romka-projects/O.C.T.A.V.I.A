@@ -621,6 +621,7 @@ def call(contents, tier: str = FAST, config=None,
     In modalità offline o se tutti i modelli Gemini falliscono, tenta il fallback automatico su Ollama locale.
     Restituisce None se anche il fallback fallisce.
     """
+    from core.data_boundary import data_boundary
     from core.trace_recorder import extract_usage_tokens, trace_recorder
 
     # `tier` è normalmente FAST o SMART. Qualsiasi altro valore viene interpretato come nome
@@ -633,7 +634,8 @@ def call(contents, tier: str = FAST, config=None,
         ladder = (tier,) + tuple(m for m in _LADDERS[SMART] if m != tier)
 
     resolved_key = key or api_key()
-    trace_ctx = trace_recorder.start_trace(_contents_preview(contents), model=str(tier))
+    safe_preview = data_boundary.scan_and_redact(_contents_preview(contents)).sanitized_text
+    trace_ctx = trace_recorder.start_trace(safe_preview, model=str(tier))
 
     if _is_offline_mode():
         print("[ModelRouter] Modalità offline attiva — routing diretto su Ollama locale.")
@@ -664,6 +666,10 @@ def call(contents, tier: str = FAST, config=None,
     last_model = str(tier)
     last_error = "all models failed"
 
+    cloud_contents, boundary_findings = data_boundary.redact_contents(contents)
+    if boundary_findings:
+        print(f"[DataBoundary] Mascherati segreti prima di Gemini cloud: {', '.join(boundary_findings)}")
+
     cl = None
     tried = [m for m in ladder if not _cooling(m)] or list(ladder)
     # In call_stream() i modelli REST precedono LIVE per garantire vero streaming token-by-token
@@ -673,7 +679,7 @@ def call(contents, tier: str = FAST, config=None,
         last_model = _live_model() if model == LIVE else str(model)
         try:
             if model == LIVE:
-                reply = _live_call(contents, config, timeout_ms, resolved_key)
+                reply = _live_call(cloud_contents, config, timeout_ms, resolved_key)
                 if reply is not None:
                     llm_ms = (time.perf_counter() - llm_t0) * 1000.0
                     trace_recorder.finish_trace(
@@ -686,7 +692,7 @@ def call(contents, tier: str = FAST, config=None,
                 raise RuntimeError("the Live turn came back empty")
             if cl is None:
                 cl = client(timeout_ms=timeout_ms, key=resolved_key)
-            kwargs = {"model": model, "contents": contents}
+            kwargs = {"model": model, "contents": cloud_contents}
             if config is not None:
                 kwargs["config"] = config
             resp = cl.models.generate_content(**kwargs)
@@ -838,6 +844,7 @@ def call_stream(contents, tier: str = FAST, config=None,
     Esegue una generazione in streaming dal modello Gemini, percorrendo il ladder.
     Effettua yield dei chunk di testo generati in tempo reale per abbattere il TTFA.
     """
+    from core.data_boundary import data_boundary
     from core.trace_recorder import extract_usage_tokens, trace_recorder
 
     ladder = _LADDERS.get(tier)
@@ -845,7 +852,8 @@ def call_stream(contents, tier: str = FAST, config=None,
         ladder = (tier,) + tuple(m for m in _LADDERS[SMART] if m != tier)
 
     resolved_key = key or api_key()
-    trace_ctx = trace_recorder.start_trace(_contents_preview(contents), model=str(tier))
+    safe_preview = data_boundary.scan_and_redact(_contents_preview(contents)).sanitized_text
+    trace_ctx = trace_recorder.start_trace(safe_preview, model=str(tier))
 
     if _is_offline_mode() or not resolved_key:
         fallback_reply = _try_ollama_fallback(contents, config, timeout_ms, trace_ctx)
@@ -860,6 +868,10 @@ def call_stream(contents, tier: str = FAST, config=None,
         )
         return
 
+    cloud_contents, boundary_findings = data_boundary.redact_contents(contents)
+    if boundary_findings:
+        print(f"[DataBoundary] Mascherati segreti prima di Gemini stream: {', '.join(boundary_findings)}")
+
     cl = None
     tried = [m for m in ladder if not _cooling(m)] or list(ladder)
     # In call_stream() i modelli REST precedono LIVE per garantire vero streaming token-by-token
@@ -873,13 +885,13 @@ def call_stream(contents, tier: str = FAST, config=None,
         try:
             if model == LIVE:
                 # Per il Live, fallback a text (che registra già la propria traccia)
-                txt = text(contents, tier=tier, config=config, timeout_ms=timeout_ms, key=resolved_key)
+                txt = text(cloud_contents, tier=tier, config=config, timeout_ms=timeout_ms, key=resolved_key)
                 if txt:
                     yield txt
                 return
             if cl is None:
                 cl = client(timeout_ms=timeout_ms, key=resolved_key)
-            kwargs = {"model": model, "contents": contents}
+            kwargs = {"model": model, "contents": cloud_contents}
             if config is not None:
                 kwargs["config"] = config
             stream_iter = cl.models.generate_content_stream(**kwargs)

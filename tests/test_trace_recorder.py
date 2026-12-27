@@ -206,10 +206,13 @@ def test_response_pipeline_records_live_turn_and_tools(tmp_path):
     assert tr["status"] == "ok"
 
 
-def test_gemini_call_records_trace_ok_and_error(tmp_path):
+def test_gemini_call_records_trace_ok_and_error(tmp_path, monkeypatch):
     import core.gemini as gemini_mod
+    import core.model_router as mr_mod
     import core.trace_recorder as tr_mod
 
+    monkeypatch.delenv("OCTAVIA_OFFLINE", raising=False)
+    monkeypatch.setattr(mr_mod.model_router, "offline_mode", False)
     isolated = TraceRecorder(log_path=tmp_path / "gemini_traces.jsonl")
     fake_resp = SimpleNamespace(
         text="42",

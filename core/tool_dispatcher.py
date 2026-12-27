@@ -447,6 +447,28 @@ TOOL_DECLARATIONS = [
             "required": [],
         },
     },
+    {
+        "name": "android_pilot",
+        "description": (
+            "Controlla lo smartphone Android associato tramite Pilot Mode (Servizio di Accessibilità opt-in): "
+            "legge i testi sullo schermo, clicca un elemento per testo, scorre in alto/basso o torna alla Home/Indietro. "
+            "Chiamalo quando l'utente chiede di leggere lo schermo del telefono o interagire con l'app Android connessa."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "action": {
+                    "type": "STRING",
+                    "description": "Azione Pilot: 'read_screen' | 'click_text' | 'scroll_down' | 'scroll_up' | 'go_home' | 'go_back'.",
+                },
+                "target": {
+                    "type": "STRING",
+                    "description": "Testo dell'elemento da cliccare quando action='click_text'.",
+                },
+            },
+            "required": ["action"],
+        },
+    },
 ]
 
 
@@ -896,6 +918,37 @@ class ToolDispatcher:
                     if hasattr(self.ui, "show_content"):
                         self.ui.show_content("AUTO-DIAGNOSI SISTEMA", result)
 
+            elif name == "android_pilot":
+                action = str(args.get("action") or "").strip().lower()
+                target = str(args.get("target") or "").strip()
+                dashboard = self.get_dashboard_cb() if callable(self.get_dashboard_cb) else None
+                if dashboard is None or not hasattr(dashboard, "send_pilot_action"):
+                    result = "Dashboard remota non attiva: collega prima lo smartphone Android per usare Pilot Mode."
+                else:
+                    if action in ("click_text", "go_home", "go_back"):
+                        from core import confirm as _confirm_gate
+                        ok = await loop.run_in_executor(
+                            None,
+                            lambda: _confirm_gate.ask(
+                                f"Conferma azione Android Pilot: {action}",
+                                f"Target: {target or '-'}",
+                                player=self.ui,
+                            ),
+                        )
+                        if not ok:
+                            result = f"Azione Android Pilot '{action}' annullata dall'utente."
+                            return types.FunctionResponse(
+                                id=getattr(fc, "id", None),
+                                name=name,
+                                response={"result": result},
+                            )
+                    res = await dashboard.send_pilot_action(action=action, target=target)
+                    out = str(res.get("output") or "").strip()
+                    if res.get("ok"):
+                        result = out[:3000] if out else f"Azione Pilot '{action}' completata."
+                    else:
+                        result = f"Errore Pilot '{action}': {out or 'operazione non riuscita'}"
+
             elif self.action_registry.has(name):
                 rec = self.action_registry.get_record(name)
                 if rec and rec.requires_confirm:
@@ -997,6 +1050,17 @@ class ToolDispatcher:
 
         if not self.ui.muted and name not in ("sleep_octavia", "standby_octavia"):
             self.ui.set_state("LISTENING")
+
+        if isinstance(result, str) and result:
+            from core.data_boundary import data_boundary
+            boundary_res = data_boundary.scan_and_redact(result)
+            if boundary_res.has_sensitive_data:
+                logger.warning(
+                    "DataBoundary: mascherati segreti nell'output del tool '%s': %s",
+                    name,
+                    boundary_res.findings,
+                )
+                result = boundary_res.sanitized_text
 
         print(f"[OCTAVIA] 📤 {name} → {str(result)[:80]}")
 

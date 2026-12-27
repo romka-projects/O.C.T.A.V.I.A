@@ -16,6 +16,7 @@ import com.octavia.remote.network.PendingApproval
 import com.octavia.remote.network.TelemetryData
 import com.octavia.remote.network.UnauthorizedException
 import com.octavia.remote.network.ZoneState
+import com.octavia.remote.pilot.PilotDecision
 import com.octavia.remote.pilot.PilotService
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -80,10 +81,19 @@ class OctaviaViewModel(application: Application) : AndroidViewModel(application)
     )
     val uiState: StateFlow<OctaviaUiState> = _uiState.asStateFlow()
 
+    private data class PendingLocalPilotAction(
+        val actionId: String,
+        val action: String,
+        val target: String,
+        val webSocket: WebSocket
+    )
+
     private var pollingJob: Job? = null
     private var wsReconnectJob: Job? = null
     private var activeWebSocket: WebSocket? = null
     private val lastSyncedNotifIds: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    private val pendingLocalPilotActions: MutableMap<String, PendingLocalPilotAction> =
+        java.util.concurrent.ConcurrentHashMap()
 
     init {
         viewModelScope.launch {
@@ -306,6 +316,44 @@ class OctaviaViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun resolveApproval(requestId: String, approved: Boolean) {
+        val localPilot = pendingLocalPilotActions.remove(requestId)
+        if (localPilot != null) {
+            _uiState.update { state ->
+                state.copy(
+                    pendingApprovals = state.pendingApprovals.filterNot { it.request_id == requestId }
+                )
+            }
+            viewModelScope.launch {
+                val (ok, output) = if (!approved) {
+                    false to "Azione Pilot '${localPilot.action}' rifiutata dall'utente su Android."
+                } else {
+                    val svc = PilotService.instance
+                    if (!_uiState.value.isPilotEnabled || svc == null) {
+                        false to "Pilot Mode non disponibile al momento della conferma."
+                    } else {
+                        runCatching {
+                            val outcome = svc.executeActionDetailed(
+                                localPilot.action,
+                                localPilot.target,
+                                bypassConfirm = true
+                            )
+                            outcome.ok to outcome.output
+                        }.getOrElse { err -> false to "Errore Pilot: ${err.message}" }
+                    }
+                }
+                val reply = JSONObject().apply {
+                    put("type", "pilot_result")
+                    put("action_id", localPilot.actionId)
+                    put("action", localPilot.action)
+                    put("ok", ok)
+                    put("output", output)
+                }
+                localPilot.webSocket.send(reply.toString())
+                showBanner(if (approved) output else "Azione Pilot rifiutata.")
+            }
+            return
+        }
+
         val server = _uiState.value.activeServer ?: return
         viewModelScope.launch {
             apiClient.resolveApproval(server, requestId, approved).fold(
@@ -384,7 +432,13 @@ class OctaviaViewModel(application: Application) : AndroidViewModel(application)
                     }
                 }
                 apiClient.getPendingApprovals(server).onSuccess { pending ->
-                    _uiState.update { it.copy(pendingApprovals = pending) }
+                    _uiState.update { state ->
+                        val localPending = state.pendingApprovals.filter {
+                            it.request_id.startsWith("pilot_local_") &&
+                                pendingLocalPilotActions.containsKey(it.request_id)
+                        }
+                        state.copy(pendingApprovals = localPending + pending)
+                    }
                 }
                 delay(2500L)
             }
@@ -466,22 +520,100 @@ class OctaviaViewModel(application: Application) : AndroidViewModel(application)
                         viewModelScope.launch {
                             val svc = PilotService.instance
                             val allowed = _uiState.value.isPilotEnabled && svc != null
-                            val (ok, output) = if (!allowed) {
-                                false to if (!_uiState.value.isPilotEnabled) {
+                            if (!allowed) {
+                                val errMsg = if (!_uiState.value.isPilotEnabled) {
                                     "Pilot Mode disattivato sull'app Android."
                                 } else {
                                     "Servizio di Accessibilità PilotService non abilitato su Android."
                                 }
-                            } else {
-                                runCatching { svc!!.executeAction(pilotAction, target) }
-                                    .getOrElse { err -> false to "Errore Pilot: ${err.message}" }
+                                val reply = JSONObject().apply {
+                                    put("type", "pilot_result")
+                                    put("action_id", actionId)
+                                    put("action", pilotAction)
+                                    put("ok", false)
+                                    put("output", errMsg)
+                                }
+                                webSocket.send(reply.toString())
+                                _uiState.update { it.copy(isPilotServiceActive = PilotService.isEnabled) }
+                                return@launch
                             }
+
+                            val outcome = runCatching { svc!!.executeActionDetailed(pilotAction, target) }
+                                .getOrElse { err ->
+                                    com.octavia.remote.pilot.PilotActionOutcome(
+                                        ok = false,
+                                        output = "Errore Pilot: ${err.message}"
+                                    )
+                                }
+
+                            if (outcome.decision == PilotDecision.REQUIRE_CONFIRM) {
+                                val localReqId = "pilot_local_${actionId.ifBlank { System.currentTimeMillis().toString() }}"
+                                val nowSec = System.currentTimeMillis() / 1000.0
+                                pendingLocalPilotActions[localReqId] = PendingLocalPilotAction(
+                                    actionId = actionId,
+                                    action = pilotAction,
+                                    target = target,
+                                    webSocket = webSocket
+                                )
+                                val detailsText = buildString {
+                                    append(outcome.output)
+                                    if (outcome.packageName.isNotBlank()) {
+                                        append(" [")
+                                        append(outcome.packageName)
+                                        append("]")
+                                    }
+                                }
+                                val approvalItem = PendingApproval(
+                                    request_id = localReqId,
+                                    action = "Pilot: $pilotAction",
+                                    details = detailsText,
+                                    created_at = nowSec,
+                                    expires_at = nowSec + 30.0,
+                                    status = "pending"
+                                )
+                                _uiState.update { state ->
+                                    val filtered = state.pendingApprovals.filterNot { it.request_id == localReqId }
+                                    state.copy(
+                                        pendingApprovals = filtered + approvalItem,
+                                        isPilotServiceActive = PilotService.isEnabled
+                                    )
+                                }
+                                showBanner("Conferma richiesta per Pilot: '$target'")
+
+                                viewModelScope.launch {
+                                    delay(30_000L)
+                                    val expired = pendingLocalPilotActions.remove(localReqId)
+                                    if (expired != null) {
+                                        _uiState.update { state ->
+                                            state.copy(
+                                                pendingApprovals = state.pendingApprovals.filterNot {
+                                                    it.request_id == localReqId
+                                                }
+                                            )
+                                        }
+                                        val timeoutReply = JSONObject().apply {
+                                            put("type", "pilot_result")
+                                            put("action_id", expired.actionId)
+                                            put("action", expired.action)
+                                            put("ok", false)
+                                            put("output", "Timeout conferma locale Pilot scaduto.")
+                                        }
+                                        expired.webSocket.send(timeoutReply.toString())
+                                    }
+                                }
+                                return@launch
+                            }
+
+                            if (outcome.decision == PilotDecision.DENY) {
+                                showBanner(outcome.output)
+                            }
+
                             val reply = JSONObject().apply {
                                 put("type", "pilot_result")
                                 put("action_id", actionId)
                                 put("action", pilotAction)
-                                put("ok", ok)
-                                put("output", output)
+                                put("ok", outcome.ok)
+                                put("output", outcome.output)
                             }
                             webSocket.send(reply.toString())
                             _uiState.update { it.copy(isPilotServiceActive = PilotService.isEnabled) }
@@ -536,6 +668,10 @@ class OctaviaViewModel(application: Application) : AndroidViewModel(application)
         wsReconnectJob = null
         pollingJob?.cancel()
         pollingJob = null
+        pendingLocalPilotActions.clear()
+        _uiState.update { state ->
+            state.copy(pendingApprovals = state.pendingApprovals.filterNot { it.request_id.startsWith("pilot_local_") })
+        }
         activeWebSocket?.close(1000, "stopped")
         activeWebSocket = null
     }

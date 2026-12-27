@@ -40,7 +40,8 @@ class _FakeHTTPResponse:
         return False
 
 
-def test_model_router_primary_gemini_skips_ollama():
+def test_model_router_primary_gemini_skips_ollama(monkeypatch):
+    monkeypatch.delenv("OCTAVIA_OFFLINE", raising=False)
     router = ModelRouter(ollama_model="llama3.2", offline_mode=False)
 
     with patch("urllib.request.urlopen") as mock_open:

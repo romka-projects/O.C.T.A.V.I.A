@@ -1,12 +1,25 @@
 package com.octavia.remote.pilot
 
 import android.accessibilityservice.AccessibilityService
+import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
+data class PilotActionOutcome(
+    val ok: Boolean,
+    val output: String,
+    val decision: PilotDecision = PilotDecision.ALLOW,
+    val packageName: String = ""
+)
+
 class PilotService : AccessibilityService() {
 
+    @Volatile
+    private var lastPackageName: String = ""
+
     companion object {
+        private const val TAG = "OctaviaPilot"
+
         @Volatile
         var instance: PilotService? = null
             private set
@@ -21,7 +34,11 @@ class PilotService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Non facciamo nulla di invasivo in background: agiamo solo su comando esplicito.
+        // Non facciamo nulla di invasivo in background: memorizziamo solo il packageName attivo.
+        val pkg = event?.packageName?.toString()?.trim()
+        if (!pkg.isNullOrEmpty()) {
+            lastPackageName = pkg
+        }
     }
 
     override fun onInterrupt() {
@@ -31,6 +48,12 @@ class PilotService : AccessibilityService() {
     override fun onDestroy() {
         super.onDestroy()
         instance = null
+    }
+
+    /** Restituisce il packageName dell'app attualmente in primo piano. */
+    fun getCurrentPackageName(): String {
+        val fromRoot = rootInActiveWindow?.packageName?.toString()?.trim()
+        return if (!fromRoot.isNullOrEmpty()) fromRoot else lastPackageName
     }
 
     /** Legge tutti i testi visibili attualmente sullo schermo (escludendo i campi password). */
@@ -56,8 +79,33 @@ class PilotService : AccessibilityService() {
         }
     }
 
-    /** Cerca un elemento che contiene il testo indicato e prova a cliccarlo. */
-    fun clickByText(targetText: String): Boolean {
+    /** Cerca un elemento che contiene il testo indicato e prova a cliccarlo, filtrato da PilotRules e PilotLessons. */
+    fun clickByText(targetText: String, bypassConfirm: Boolean = false): Boolean {
+        val pkg = rootInActiveWindow?.packageName?.toString()?.takeIf { it.isNotBlank() } ?: lastPackageName
+        val rule = PilotRules.evaluate(pkg, "click_text", targetText)
+        if (rule.decision == PilotDecision.DENY) {
+            Log.w(TAG, "Click negato su '$targetText' (pkg=$pkg): ${rule.reason}")
+            return false
+        }
+        if (rule.decision == PilotDecision.REQUIRE_CONFIRM && !bypassConfirm) {
+            Log.w(TAG, "Click bloccato in attesa conferma su '$targetText' (pkg=$pkg): ${rule.reason}")
+            return false
+        }
+        if (PilotLessons.shouldSkip(pkg, "click_text", targetText)) {
+            Log.w(TAG, "Click saltato per troppi fallimenti recenti su '$targetText' (pkg=$pkg)")
+            return false
+        }
+
+        val ok = performClickByText(targetText)
+        if (ok) {
+            PilotLessons.recordSuccess(pkg, "click_text", targetText)
+        } else {
+            PilotLessons.recordFailure(pkg, "click_text", targetText, "Elemento '$targetText' non trovato")
+        }
+        return ok
+    }
+
+    private fun performClickByText(targetText: String): Boolean {
         val root = rootInActiveWindow ?: return false
         val matches = root.findAccessibilityNodeInfosByText(targetText)
         for (node in matches) {
@@ -99,31 +147,74 @@ class PilotService : AccessibilityService() {
     fun goHome(): Boolean = performGlobalAction(GLOBAL_ACTION_HOME)
     fun goBack(): Boolean = performGlobalAction(GLOBAL_ACTION_BACK)
 
-    /** Dispatcher rapido per azioni ricevute via WebSocket da Octavia PC. */
+    /** Dispatcher rapido retrocompatibile per azioni ricevute via WebSocket da Octavia PC. */
     fun executeAction(action: String, target: String = ""): Pair<Boolean, String> {
-        return when (action.trim().lowercase()) {
+        val outcome = executeActionDetailed(action, target)
+        return outcome.ok to outcome.output
+    }
+
+    /** Dispatcher completo con controllo PilotRules (ALLOW/REQUIRE_CONFIRM/DENY) e PilotLessons. */
+    fun executeActionDetailed(
+        action: String,
+        target: String = "",
+        bypassConfirm: Boolean = false
+    ): PilotActionOutcome {
+        val normalizedAction = action.trim().lowercase()
+        val pkg = getCurrentPackageName()
+
+        val rule = PilotRules.evaluate(pkg, normalizedAction, target)
+        if (rule.decision == PilotDecision.DENY) {
+            Log.w(TAG, "Azione '$normalizedAction' negata (pkg=$pkg): ${rule.reason}")
+            return PilotActionOutcome(
+                ok = false,
+                output = rule.reason,
+                decision = PilotDecision.DENY,
+                packageName = pkg
+            )
+        }
+        if (rule.decision == PilotDecision.REQUIRE_CONFIRM && !bypassConfirm) {
+            Log.w(TAG, "Azione '$normalizedAction' richiede conferma (pkg=$pkg): ${rule.reason}")
+            return PilotActionOutcome(
+                ok = false,
+                output = rule.reason,
+                decision = PilotDecision.REQUIRE_CONFIRM,
+                packageName = pkg
+            )
+        }
+
+        if (normalizedAction != "read_screen" && PilotLessons.shouldSkip(pkg, normalizedAction, target)) {
+            Log.w(TAG, "Azione '$normalizedAction' su '$target' saltata da PilotLessons (pkg=$pkg)")
+            return PilotActionOutcome(
+                ok = false,
+                output = "Azione '$normalizedAction' saltata temporaneamente (troppi fallimenti recenti su '$target').",
+                decision = PilotDecision.ALLOW,
+                packageName = pkg
+            )
+        }
+
+        val (ok, output) = when (normalizedAction) {
             "click_text" -> {
                 if (target.isBlank()) false to "Testo target vuoto"
                 else {
-                    val ok = clickByText(target)
-                    ok to if (ok) "Click su '$target' eseguito." else "Elemento '$target' non trovato."
+                    val clicked = performClickByText(target)
+                    clicked to if (clicked) "Click su '$target' eseguito." else "Elemento '$target' non trovato."
                 }
             }
             "scroll_down" -> {
-                val ok = scrollDown()
-                ok to if (ok) "Scorrimento verso il basso eseguito." else "Nessun contenitore scrollabile."
+                val scrolled = scrollDown()
+                scrolled to if (scrolled) "Scorrimento verso il basso eseguito." else "Nessun contenitore scrollabile."
             }
             "scroll_up" -> {
-                val ok = scrollUp()
-                ok to if (ok) "Scorrimento verso l'alto eseguito." else "Nessun contenitore scrollabile."
+                val scrolled = scrollUp()
+                scrolled to if (scrolled) "Scorrimento verso l'alto eseguito." else "Nessun contenitore scrollabile."
             }
             "go_home" -> {
-                val ok = goHome()
-                ok to if (ok) "Tornato alla schermata Home." else "Azione Home non riuscita."
+                val done = goHome()
+                done to if (done) "Tornato alla schermata Home." else "Azione Home non riuscita."
             }
             "go_back" -> {
-                val ok = goBack()
-                ok to if (ok) "Azione Indietro eseguita." else "Azione Indietro non riuscita."
+                val done = goBack()
+                done to if (done) "Azione Indietro eseguita." else "Azione Indietro non riuscita."
             }
             "read_screen" -> {
                 val texts = readScreenTexts()
@@ -131,5 +222,20 @@ class PilotService : AccessibilityService() {
             }
             else -> false to "Azione Pilot non supportata: $action"
         }
+
+        if (normalizedAction != "read_screen") {
+            if (ok) {
+                PilotLessons.recordSuccess(pkg, normalizedAction, target)
+            } else {
+                PilotLessons.recordFailure(pkg, normalizedAction, target, output)
+            }
+        }
+
+        return PilotActionOutcome(
+            ok = ok,
+            output = output,
+            decision = PilotDecision.ALLOW,
+            packageName = pkg
+        )
     }
 }

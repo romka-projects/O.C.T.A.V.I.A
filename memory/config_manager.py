@@ -721,3 +721,29 @@ def save_ollama_url(url: str) -> None:
     _save_flag("ollama_url", clean)
 
 
+# ── Persona Attiva (`config/personas/*.md`) ──────────────────────────────────
+DEFAULT_PERSONA = "octavia"
+
+
+def _sanitize_persona_name(name: str | None) -> str:
+    raw = str(name or "").strip().lower()
+    cleaned = "".join(ch for ch in raw if ch.isalnum() or ch in ("_", "-"))
+    return cleaned or DEFAULT_PERSONA
+
+
+def get_active_persona() -> str:
+    """Restituisce il nome della persona attiva (env `OCTAVIA_PERSONA` → preferences → 'octavia')."""
+    env_val = str(os.environ.get("OCTAVIA_PERSONA", "")).strip()
+    if env_val:
+        return _sanitize_persona_name(env_val)
+    stored = load_api_keys().get("active_persona", DEFAULT_PERSONA)
+    return _sanitize_persona_name(stored)
+
+
+def save_active_persona(name: str) -> str:
+    """Salva la persona attiva in `config/preferences.json` (mai in `secrets.json`)."""
+    clean = _sanitize_persona_name(name)
+    _save_flag("active_persona", clean)
+    return clean
+
+

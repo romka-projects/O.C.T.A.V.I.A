@@ -9,6 +9,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QApplication
 
 from core.logger import get_logger, register_critical_callback, unregister_critical_callback
@@ -49,6 +50,13 @@ class _RootShim:
 
 class OctaviaUI:
     def __init__(self, size=None):
+        if QApplication.instance() is None:
+            try:
+                QApplication.setHighDpiScaleFactorRoundingPolicy(
+                    Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
+                )
+            except Exception:
+                pass
         self._app = QApplication.instance() or QApplication(sys.argv)
         self._app.setStyle("Fusion")
         self._win = MainWindow()

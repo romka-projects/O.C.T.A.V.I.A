@@ -561,7 +561,8 @@ class CompactHudWidget(QWidget):
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
-            self._drag_pos = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+            self._drag_press_global = event.globalPosition().toPoint()
+            self._drag_pos = self._drag_press_global - self.frameGeometry().topLeft()
             event.accept()
         elif event.button() == Qt.MouseButton.RightButton:
             self._show_context_menu(event.globalPosition().toPoint())
@@ -569,11 +570,21 @@ class CompactHudWidget(QWidget):
 
     def mouseMoveEvent(self, event):
         if event.buttons() == Qt.MouseButton.LeftButton and self._drag_pos is not None:
-            self.move(event.globalPosition().toPoint() - self._drag_pos)
+            cur_global = event.globalPosition().toPoint()
+            press_pt = getattr(self, "_drag_press_global", None)
+            if press_pt is not None and (cur_global - press_pt).manhattanLength() >= QApplication.startDragDistance():
+                wh = self.windowHandle()
+                if wh is not None and wh.startSystemMove():
+                    self._drag_pos = None
+                    self._drag_press_global = None
+                    event.accept()
+                    return
+            self.move(cur_global - self._drag_pos)
             event.accept()
 
     def mouseReleaseEvent(self, event):
         self._drag_pos = None
+        self._drag_press_global = None
         event.accept()
 
     def mouseDoubleClickEvent(self, event):

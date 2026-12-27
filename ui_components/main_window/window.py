@@ -97,11 +97,15 @@ class MainWindow(
         self.setWindowTitle(f"{_display} — {APP_VERSION}")
         self.setMinimumSize(_MIN_W, _MIN_H)
         self.resize(_DEFAULT_W, _DEFAULT_H)
+        self._preferred_size = QSize(_DEFAULT_W, _DEFAULT_H)
+        self._screen_hooked = False
+        self._in_screen_transition = False
+        self._last_screen_name = ""
+        self._last_dpr = 0.0
         screen = QApplication.primaryScreen().availableGeometry()
         self.move(
-            (screen.width()  - _DEFAULT_W) // 2,
-            (screen.height() - _DEFAULT_H) // 2,
-
+            screen.x() + max(0, (screen.width()  - _DEFAULT_W) // 2),
+            screen.y() + max(0, (screen.height() - _DEFAULT_H) // 2),
         )
         self.on_text_command   = None
         self.on_remote_clicked = None   # callable: () -> (url, key) | None
@@ -516,7 +520,19 @@ class MainWindow(
         self._center_split.setStretchFactor(0, 3)
         self._center_split.setStretchFactor(1, 1)
         self._center_split.setCollapsible(0, False)
-        body.addWidget(self._center_split, stretch=5)
+
+        # Colonna centrale: HUD/linea vocale sopra + riquadro INSERIMENTO COMANDO centrato subito sotto
+        center_col = QVBoxLayout()
+        center_col.setContentsMargins(6, 0, 6, 10)
+        center_col.setSpacing(8)
+        center_col.addWidget(self._center_split, stretch=1)
+        self._command_card = self._build_command_card(central)
+        cmd_wrap = QHBoxLayout()
+        cmd_wrap.setContentsMargins(10, 0, 10, 0)
+        cmd_wrap.setSpacing(0)
+        cmd_wrap.addWidget(self._command_card)
+        center_col.addLayout(cmd_wrap, stretch=0)
+        body.addLayout(center_col, stretch=5)
         self._right_panel = self._build_right_panel()
         body.addWidget(self._right_panel, stretch=0)
         root.addLayout(body, stretch=1)
@@ -659,16 +675,27 @@ class MainWindow(
 
         def _hdr_mouse_press(e):
             if e.button() == Qt.MouseButton.LeftButton:
-                self._drag_pos = e.globalPosition().toPoint() - self.frameGeometry().topLeft()
+                self._drag_press_global = e.globalPosition().toPoint()
+                self._drag_pos = self._drag_press_global - self.frameGeometry().topLeft()
                 e.accept()
 
         def _hdr_mouse_move(e):
             if e.buttons() == Qt.MouseButton.LeftButton and getattr(self, "_drag_pos", None) is not None:
-                self.move(e.globalPosition().toPoint() - self._drag_pos)
+                cur_global = e.globalPosition().toPoint()
+                press_pt = getattr(self, "_drag_press_global", None)
+                if press_pt is not None and (cur_global - press_pt).manhattanLength() >= QApplication.startDragDistance():
+                    wh = self.windowHandle()
+                    if wh is not None and wh.startSystemMove():
+                        self._drag_pos = None
+                        self._drag_press_global = None
+                        e.accept()
+                        return
+                self.move(cur_global - self._drag_pos)
                 e.accept()
 
         def _hdr_mouse_release(e):
             self._drag_pos = None
+            self._drag_press_global = None
             e.accept()
 
         w.mousePressEvent = _hdr_mouse_press
@@ -808,10 +835,12 @@ class MainWindow(
         self._sub_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._sub_lbl.setFont(QFont("Courier New", 7))
         self._sub_lbl.setStyleSheet(f"color: {C.CYAN_MUTED}; background: transparent; border: none;")
+        self._sub_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self._sub_lbl.setMinimumWidth(0)
         self._sub_lbl.setToolTip(f"{_title_text}\n{_sub_text}")
         mid.addWidget(self._sub_lbl)
 
-        side_w = max(left_box.sizeHint().width(), right_box.sizeHint().width(), 220)
+        side_w = min(max(left_box.sizeHint().width(), right_box.sizeHint().width(), 220), 260)
         left_box.setFixedWidth(side_w)
         right_box.setFixedWidth(side_w)
         lay.addWidget(left_box)
@@ -1063,9 +1092,6 @@ class MainWindow(
         self._drop_sec = self._drop_zone._title_lbl
         self._file_hint = self._drop_zone.hint_label
         lay.addWidget(self._drop_zone)
-
-        # La card INSERIMENTO COMANDO vive come card staccata dentro ChatDialogWidget
-        self._channel_panel.set_input_layout(self._build_input_row(), label_text="INSERIMENTO COMANDO")
         return w
 
     def _build_quick_drawer(self) -> QWidget:
@@ -1289,6 +1315,25 @@ class MainWindow(
                 pass
 
             self._place_drawer(self._ctrl_drawer, left)
+
+    def _build_command_card(self, parent: QWidget | None = None) -> QWidget:
+        """Card indipendente INSERIMENTO COMANDO centrata nella colonna centrale sotto la linea della voce."""
+        card = ChamferedPanel(parent, chamfer=9.0, active=False, bg_alpha=215, border_alpha=76)
+        card.setObjectName("CommandInputCard")
+        card.setMaximumWidth(560)
+        card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(10, 7, 10, 8)
+        lay.setSpacing(4)
+        lbl = QLabel(
+            f"<span style='color:{C.AMBER_CORE};'>◈</span> "
+            f"<span style='color:{C.CYAN_STRUCT};'>INSERIMENTO COMANDO</span>"
+        )
+        lbl.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
+        lbl.setStyleSheet("background: transparent; border: none;")
+        lay.addWidget(lbl)
+        lay.addLayout(self._build_input_row())
+        return card
 
     def _build_input_row(self) -> QHBoxLayout:
         row = QHBoxLayout(); row.setSpacing(5)

@@ -428,6 +428,19 @@ class WindowEventsMixin:
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        try:
+            if not self.isMaximized() and not self.isFullScreen() and not getattr(self, "_in_screen_transition", False):
+                scr = self.screen()
+                scr_name = scr.name() if scr is not None else ""
+                cur_dpr = float(self.devicePixelRatioF()) if hasattr(self, "devicePixelRatioF") else 1.0
+                last_name = getattr(self, "_last_screen_name", "")
+                last_dpr = float(getattr(self, "_last_dpr", 0.0) or 0.0)
+                if not last_name or (scr_name == last_name and abs(cur_dpr - last_dpr) < 0.01):
+                    self._preferred_size = QSize(event.size().width(), event.size().height())
+                    self._last_screen_name = scr_name
+                    self._last_dpr = cur_dpr
+        except Exception:
+            pass
         cw = self.centralWidget()
         if self._overlay and self._overlay.isVisible():
             ow, oh = 460, 390
@@ -589,8 +602,10 @@ class WindowEventsMixin:
         cw = self.centralWidget()
         pw = ClipboardPanel._W
         ph = self._clipboard_panel.sizeHint().height() or ClipboardPanel._H
+        cmd_card = getattr(self, "_command_card", None)
+        bottom_pad = (cmd_card.height() + 18) if (cmd_card is not None and cmd_card.isVisible()) else 6
         x = (cw.width() - pw) // 2
-        y = cw.height() - ph - 6
+        y = max(56, cw.height() - ph - bottom_pad)
         self._clipboard_panel.setGeometry(x, y, pw, ph)
         self._clipboard_panel.raise_()
 
@@ -806,13 +821,76 @@ class WindowEventsMixin:
 
         super().changeEvent(event)
 
+    def _hook_screen_changes(self):
+        """Collega una sola volta `windowHandle().screenChanged` per prevenire allargamenti su cambio monitor/DPI."""
+        if getattr(self, "_screen_hooked", False):
+            return
+        wh = self.windowHandle()
+        if wh is None:
+            return
+        try:
+            wh.screenChanged.connect(self._on_screen_changed)
+            self._screen_hooked = True
+            scr = self.screen()
+            self._last_screen_name = scr.name() if scr is not None else ""
+            self._last_dpr = float(self.devicePixelRatioF()) if hasattr(self, "devicePixelRatioF") else 1.0
+        except Exception:
+            pass
+
+    def _on_screen_changed(self, screen):
+        """Ripristina/clampa le dimensioni logiche della finestra alla `availableGeometry()` del nuovo monitor."""
+        if screen is None or self.isMaximized() or self.isFullScreen():
+            return
+        self._in_screen_transition = True
+        QTimer.singleShot(0, lambda s=screen: self._clamp_to_screen(s))
+
+    def _clamp_to_screen(self, screen=None):
+        """Adatta la finestra alla geometria disponibile del monitor attivo evitando espansioni da cambio DPI."""
+        try:
+            scr = screen or self.screen() or QApplication.primaryScreen()
+            if scr is None or self.isMaximized() or self.isFullScreen():
+                return
+            avail = scr.availableGeometry()
+            if avail.width() <= 0 or avail.height() <= 0:
+                return
+
+            max_w = max(640, avail.width() - 16)
+            max_h = max(440, avail.height() - 16)
+            eff_min_w = min(_MIN_W, max_w)
+            eff_min_h = min(_MIN_H, max_h)
+            if self.minimumWidth() != eff_min_w or self.minimumHeight() != eff_min_h:
+                self.setMinimumSize(eff_min_w, eff_min_h)
+
+            pref = getattr(self, "_preferred_size", None)
+            pref_w = pref.width() if isinstance(pref, QSize) and pref.width() > 0 else _DEFAULT_W
+            pref_h = pref.height() if isinstance(pref, QSize) and pref.height() > 0 else _DEFAULT_H
+
+            target_w = max(eff_min_w, min(pref_w, max_w))
+            target_h = max(eff_min_h, min(pref_h, max_h))
+
+            if self.width() != target_w or self.height() != target_h:
+                self.resize(target_w, target_h)
+
+            # Mantiene la finestra visibile dentro i margini del nuovo schermo
+            x = min(max(self.x(), avail.x()), avail.x() + max(0, avail.width() - target_w))
+            y = min(max(self.y(), avail.y()), avail.y() + max(0, avail.height() - target_h))
+            if x != self.x() or y != self.y():
+                self.move(x, y)
+
+            self._last_screen_name = scr.name()
+            self._last_dpr = float(self.devicePixelRatioF()) if hasattr(self, "devicePixelRatioF") else 1.0
+        finally:
+            self._in_screen_transition = False
+
     def showEvent(self, event):
         super().showEvent(event)
+        self._hook_screen_changes()
         self._update_metrics()
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton and event.position().y() <= 54:
-            self._drag_pos = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+            self._drag_press_global = event.globalPosition().toPoint()
+            self._drag_pos = self._drag_press_global - self.frameGeometry().topLeft()
             event.accept()
 
         else:
@@ -820,7 +898,16 @@ class WindowEventsMixin:
 
     def mouseMoveEvent(self, event):
         if event.buttons() == Qt.MouseButton.LeftButton and getattr(self, "_drag_pos", None) is not None:
-            self.move(event.globalPosition().toPoint() - self._drag_pos)
+            cur_global = event.globalPosition().toPoint()
+            press_pt = getattr(self, "_drag_press_global", None)
+            if press_pt is not None and (cur_global - press_pt).manhattanLength() >= QApplication.startDragDistance():
+                wh = self.windowHandle()
+                if wh is not None and wh.startSystemMove():
+                    self._drag_pos = None
+                    self._drag_press_global = None
+                    event.accept()
+                    return
+            self.move(cur_global - self._drag_pos)
             event.accept()
 
         else:
@@ -828,4 +915,5 @@ class WindowEventsMixin:
 
     def mouseReleaseEvent(self, event):
         self._drag_pos = None
+        self._drag_press_global = None
         super().mouseReleaseEvent(event)

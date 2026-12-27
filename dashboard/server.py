@@ -2030,6 +2030,21 @@ class DashboardServer:
                 "available": persona_loader.list_personas(),
             })
 
+        @app.get("/api/system/pulse")
+        async def get_system_pulse_ep(req: Request, check_ollama: bool = True):
+            """Restituisce uno snapshot leggero dello stato dei moduli core (LLM, MCP, Persona, Approvazioni, Tracce)."""
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from core.system_pulse import build_system_pulse
+
+            payload = await asyncio.to_thread(
+                build_system_pulse,
+                approval_bridge=self._approval_bridge,
+                trace_rec=self._trace_recorder,
+                check_ollama=check_ollama,
+            )
+            return JSONResponse({"ok": True, **payload})
+
         return app
 
     # ── serve ─────────────────────────────────────────────────────────────

@@ -13,7 +13,10 @@ import time
 from typing import Any, Callable
 
 import numpy as np
-import sounddevice as sd
+try:
+    import sounddevice as sd
+except Exception:
+    sd = None
 
 from core import audio_devices
 from core.echo import EchoGuard, is_stop_keyword

@@ -279,3 +279,54 @@ def test_remote_key_overlay_ui_pin_controls_and_smart_qr(tmp_path: Path, monkeyp
         ov.close()
 
 
+def test_system_pulse_endpoint_auth_and_payload(tmp_path):
+    from core.remote_approval import RemoteApprovalBridge
+    from core.trace_recorder import TraceRecorder
+
+    bridge = RemoteApprovalBridge(default_timeout_sec=15.0)
+    req_id = bridge.register_pending("restart", "Test pulse")
+    rec = TraceRecorder(log_path=tmp_path / "pulse_traces.jsonl")
+    ctx = rec.start_trace("Test pulse", model="gemini-2.5-flash")
+    rec.finish_trace(ctx, llm_ms=120.0, status="ok")
+
+    from fastapi.testclient import TestClient
+    from dashboard.server import DashboardServer
+
+    srv = DashboardServer()
+    srv._tokens.add("pulse-tok")
+    headers = {"Authorization": "Bearer pulse-tok"}
+    client = TestClient(srv.app)
+    srv.set_approval_bridge(bridge)
+    srv.set_trace_recorder(rec)
+
+    try:
+        # Senza auth -> 401
+        assert client.get("/api/system/pulse").status_code == 401
+
+        # Con auth -> 200 con tutti i blocchi popolati
+        r = client.get("/api/system/pulse?check_ollama=false", headers=headers)
+        assert r.status_code == 200
+        body = r.json()
+        assert body["ok"] is True
+        assert body["status"] == "ok"
+        assert isinstance(body["timestamp"], int)
+        assert isinstance(body["offline_mode"], bool)
+        assert body["active_persona"]
+        assert body["pending_approvals"] == 1
+        assert "active_servers" in body["mcp"]
+        assert body["traces"]["recent_count"] == 1
+        assert body["traces"]["recent_errors"] == 0
+        assert body["traces"]["last_model"] == "gemini-2.5-flash"
+
+        # Un errore recente fa passare status a degraded
+        err_ctx = rec.start_trace("Errore simulato", model="gemini-2.5-flash")
+        rec.finish_trace(err_ctx, status="error", error="boom")
+        r2 = client.get("/api/system/pulse?check_ollama=false", headers=headers)
+        assert r2.status_code == 200
+        assert r2.json()["status"] == "degraded"
+        assert r2.json()["traces"]["recent_errors"] == 1
+    finally:
+        bridge.resolve(req_id, approved=False, resolved_by="test")
+
+
+

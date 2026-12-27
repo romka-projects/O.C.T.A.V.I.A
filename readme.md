@@ -72,6 +72,19 @@ All bundled skills live in `actions/` and are auto-discovered at launch:
 
 ---
 
+## 📋 Requirements
+
+| Requirement | Details |
+| :--- | :--- |
+| **OS** | Windows 10/11, macOS, or Linux |
+| **Python** | 3.11 – 3.14 |
+| **Microphone & Speakers** | Required for voice interaction and wake word |
+| **API Key** | Gemini API key (`config/api_keys.json` / `config/secrets.json`, see `config/api_keys.example.json`) |
+| **Ollama *(optional)*** | Local fallback engine used automatically by `core/model_router.py` |
+| **Android *(optional)*** | Kotlin/Gradle project in `mobile_android/` for `Octavia Remote` |
+
+---
+
 ## ⚡ Quick Start
 
 ```bash

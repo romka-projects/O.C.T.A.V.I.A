@@ -121,6 +121,14 @@ class OctaviaUI:
         """Dispone tutte le schede contatto a griglia sullo schermo."""
         return self._win.show_all_contact_huds()
 
+    def show_cenerentola_widget(self):
+        """Apre il pannello HUD del Protocollo Cenerentola."""
+        return self._win.show_cenerentola_widget()
+
+    def hide_cenerentola_widget(self):
+        """Chiude il pannello HUD del Protocollo Cenerentola."""
+        return self._win.hide_cenerentola_widget()
+
     def process_vault_command(self, text: str) -> bool:
         """Intercetta e gestisce in sicurezza i comandi vocali del Vault."""
         return self._win.process_vault_command(text)

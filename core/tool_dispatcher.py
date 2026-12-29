@@ -469,6 +469,24 @@ TOOL_DECLARATIONS = [
             "required": ["action"],
         },
     },
+    {
+        "name": "set_persona",
+        "description": (
+            "Cambia la personalità/registro attivo di O.C.T.A.V.I.A. caricando il profilo da config/personas/*.md "
+            "(es. 'octavia' standard, 'study' tutor studio, 'debug' tecnico sintetico). "
+            "Usalo quando l'utente chiede di cambiare modalità di personalità o stile di risposta."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "name": {
+                    "type": "STRING",
+                    "description": "Nome del profilo persona (es. 'octavia', 'study', 'debug').",
+                },
+            },
+            "required": ["name"],
+        },
+    },
 ]
 
 
@@ -948,6 +966,21 @@ class ToolDispatcher:
                         result = out[:3000] if out else f"Azione Pilot '{action}' completata."
                     else:
                         result = f"Errore Pilot '{action}': {out or 'operazione non riuscita'}"
+
+            elif name == "set_persona":
+                from core.persona_loader import persona_loader
+                from memory.config_manager import save_active_persona
+
+                target_persona = str(args.get("name") or "").strip().lower()
+                if persona_loader.set_persona(target_persona):
+                    try:
+                        save_active_persona(persona_loader.active_persona)
+                    except Exception:
+                        pass
+                    result = f"Persona attiva cambiata in '{persona_loader.active_persona}'."
+                else:
+                    avail = ", ".join(persona_loader.list_personas()) or "octavia"
+                    result = f"Persona '{target_persona}' non trovata. Profili disponibili: {avail}."
 
             elif self.action_registry.has(name):
                 rec = self.action_registry.get_record(name)

@@ -801,6 +801,13 @@ class MainWindow(
         r_box_lay.addLayout(right_col)
         r_box_lay.addSpacing(8)
 
+        # Tasto Olografico Protocollo Cenerentola (auguri di mezzanotte WhatsApp)
+        self._cenerentola_btn = HeaderIconButton("🕛", w, accent="cyan")
+        self._cenerentola_btn.setFont(QFont("Segoe UI Emoji", 10))
+        self._cenerentola_btn.setToolTip("Protocollo Cenerentola — auguri di mezzanotte WhatsApp")
+        self._cenerentola_btn.clicked.connect(self.show_cenerentola_widget)
+        r_box_lay.addWidget(self._cenerentola_btn)
+
         # Tasto Olografico Archivio Schede Personali / Contatti Vault
         self._contacts_vault_btn = HeaderIconButton("📇", w, accent="cyan")
         self._contacts_vault_btn.setFont(QFont("Segoe UI Emoji", 10))
@@ -1224,8 +1231,156 @@ class MainWindow(
         self._ctrl_all_huds_btn = _row(QPushButton("📇  SCHEDE CONTATTI (GRIGLIA)"), self._BTN_DIM)
         self._ctrl_all_huds_btn.setToolTip("Apre tutte le schede contatto del Vault disposte a griglia sullo schermo")
         self._ctrl_all_huds_btn.clicked.connect(self.show_all_contact_huds)
+
+        # ── Sezione Moduli Avanzati (Personas, Ollama Offline, X-Ray, System Pulse) ──
+        adv_hdr = QLabel(
+            f"<span style='color:{C.AMBER_CORE};'>◈</span> "
+            f"<span style='color:{C.CYAN_STRUCT};'>MODULI AVANZATI</span>"
+        )
+        adv_hdr.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
+        adv_hdr.setStyleSheet(
+            f"background: transparent; border: none; "
+            f"border-top: 1px solid {C.CYAN_BORDER}; padding-top: 5px; margin-top: 2px;"
+        )
+        lay.addWidget(adv_hdr)
+
+        self._persona_btn = _row(QPushButton(), self._BTN_DIM)
+        self._persona_btn.setToolTip("Cambia profilo personalità attivo (octavia / study / debug)")
+        self._persona_btn.clicked.connect(self._cycle_persona)
+
+        self._offline_btn = _row(QPushButton(), self._BTN_DIM)
+        self._offline_btn.setToolTip("Forza routing locale su Ollama saltando Gemini cloud")
+        self._offline_btn.clicked.connect(self._toggle_offline_mode)
+
+        self._xray_btn = _row(QPushButton("◎  X-RAY / TRACES"), self._BTN_DIM)
+        self._xray_btn.setToolTip("Mostra latenza media, quota Ollama, costi stimati e ultime tracce")
+        self._xray_btn.clicked.connect(self._show_hud_xray_traces)
+
+        self._pulse_btn = _row(QPushButton("◈  SYSTEM PULSE"), self._BTN_DIM)
+        self._pulse_btn.setToolTip("Mostra lo stato live di LLM/Ollama, MCP, approvazioni, persona e tracce")
+        self._pulse_btn.clicked.connect(self._show_hud_system_pulse)
+
+        self._refresh_advanced_ctrl_btns()
         w.adjustSize()
         return w
+
+    def _refresh_advanced_ctrl_btns(self) -> None:
+        """Sincronizza etichette/stato dei pulsanti Persona e Ollama Offline nel cassetto Controlli."""
+        if hasattr(self, "_persona_btn"):
+            try:
+                from core.persona_loader import persona_loader
+                active = str(persona_loader.active_persona or "octavia").upper()
+            except Exception:
+                active = "OCTAVIA"
+            self._persona_btn.setText(f"🎭  PERSONA: {active}")
+            self._persona_btn.setStyleSheet(self._BTN_PRI if active != "OCTAVIA" else self._BTN_DIM)
+
+        if hasattr(self, "_offline_btn"):
+            try:
+                from core.model_router import model_router
+                from memory.config_manager import get_offline_mode
+                is_off = bool(model_router.offline_mode or get_offline_mode())
+            except Exception:
+                is_off = False
+            self._offline_btn.setText(f"🦙  OLLAMA OFFLINE: {'ON' if is_off else 'OFF'}")
+            self._offline_btn.setStyleSheet(self._BTN_PRI if is_off else self._BTN_DIM)
+
+    def _cycle_persona(self) -> None:
+        """Cicla tra le personas disponibili in config/personas/*.md."""
+        try:
+            from core.persona_loader import persona_loader
+            from memory.config_manager import save_active_persona
+
+            avail = persona_loader.list_personas() or ["octavia"]
+            cur = persona_loader.active_persona
+            idx = (avail.index(cur) + 1) % len(avail) if cur in avail else 0
+            nxt = avail[idx]
+            if persona_loader.set_persona(nxt):
+                save_active_persona(nxt)
+                self._refresh_advanced_ctrl_btns()
+                self.write_log(f"SYS: Persona attiva impostata su '{nxt.upper()}'.")
+        except Exception as err:
+            self.write_log(f"ERR: Cambio persona fallito — {err}")
+
+    def _toggle_offline_mode(self) -> None:
+        """Attiva o disattiva il routing offline locale su Ollama."""
+        try:
+            from core.model_router import model_router
+            from memory.config_manager import save_offline_mode
+
+            nxt = not bool(model_router.offline_mode)
+            model_router.offline_mode = nxt
+            save_offline_mode(nxt)
+            self._refresh_advanced_ctrl_btns()
+            state_lbl = "ATTIVA (solo Ollama locale)" if nxt else "DISATTIVA (Gemini + fallback Ollama)"
+            self.write_log(f"SYS: Modalità Offline {state_lbl}.")
+        except Exception as err:
+            self.write_log(f"ERR: Cambio modalità offline fallito — {err}")
+
+    def _show_hud_xray_traces(self) -> None:
+        """Mostra il riepilogo X-Ray / Traces nel pannello contenuti centrale dell'HUD."""
+        self._close_controls()
+        try:
+            from core.trace_recorder import build_trace_summary, trace_recorder
+
+            recent = trace_recorder.get_recent(limit=25)
+            s = build_trace_summary(recent)
+            lines = [
+                f"Richieste analizzate: {s['total_requests']}  |  Errori: {s['error_count']} ({s['error_rate_pct']}%)",
+                f"Latenza media totale: {s['avg_total_ms']} ms  |  LLM medio: {s['avg_llm_ms']} ms",
+                f"Quota locale (Ollama): {s['local_share_pct']}% ({s['local_count']}/{s['total_requests']})",
+                f"Token: in {s['total_tokens_in']} / out {s['total_tokens_out']}  |  Costo stimato: ${s['total_cost_usd']:.4f}",
+            ]
+            if s.get("top_tools"):
+                top_str = ", ".join(f"{t['name']} ({t['count']})" for t in s["top_tools"][:5])
+                lines.append(f"Top tool: {top_str}")
+            lines.append("")
+            if not recent:
+                lines.append("Nessuna traccia registrata nella sessione corrente.")
+            else:
+                lines.append("Ultime tracce:")
+                for t in recent[:10]:
+                    tools = ", ".join(t.get("tools_called") or []) or "-"
+                    lines.append(
+                        f"• [{t.get('trace_id', '-')}] {t.get('model', '-')} | "
+                        f"{t.get('total_ms', 0)} ms | {str(t.get('status', 'ok')).upper()} | "
+                        f"tool: {tools} | {str(t.get('prompt_preview', ''))[:60]}"
+                    )
+            self.show_content("X-RAY / TRACES", "\n".join(lines))
+        except Exception as err:
+            self.write_log(f"ERR: Impossibile caricare X-Ray/Traces — {err}")
+
+    def _show_hud_system_pulse(self) -> None:
+        """Raccoglie System Pulse in background e lo mostra nel pannello contenuti centrale."""
+        self._close_controls()
+
+        def _worker():
+            try:
+                from core.system_pulse import build_system_pulse
+
+                p = build_system_pulse(check_ollama=True)
+                llm = p.get("llm") or {}
+                mcp = p.get("mcp") or {}
+                tr = p.get("traces") or {}
+                ollama_lbl = (
+                    f"ONLINE ({llm.get('ollama_model', 'llama3.2')})"
+                    if llm.get("ollama_available")
+                    else f"OFFLINE ({llm.get('ollama_model', 'llama3.2')})"
+                )
+                lines = [
+                    f"Stato generale:       {str(p.get('status', 'ok')).upper()}",
+                    f"Modalità Offline:     {'ON (solo Ollama)' if p.get('offline_mode') else 'OFF (Gemini + fallback)'}",
+                    f"Ollama locale:        {ollama_lbl}",
+                    f"Persona attiva:       {str(p.get('active_persona', 'octavia')).upper()}",
+                    f"Server MCP:           {mcp.get('active_servers', 0)} attivi / {mcp.get('configured_servers', 0)} configurati ({mcp.get('active_tools', 0)} tool)",
+                    f"Approvazioni pendenti:{p.get('pending_approvals', 0)}",
+                    f"Tracce recenti:       {tr.get('recent_count', 0)} ({tr.get('recent_errors', 0)} errori) | Ultimo modello: {tr.get('last_model', '-')}",
+                ]
+                self.show_content("SYSTEM PULSE", "\n".join(lines))
+            except Exception as err:
+                self.write_log(f"ERR: System Pulse fallito — {err}")
+
+        threading.Thread(target=_worker, daemon=True, name="hud-system-pulse").start()
 
     def _warm_wake_state(self) -> None:
         """Determina lo stato del wake-word fuori dal thread UI, una volta sola.
@@ -1272,6 +1427,7 @@ class MainWindow(
             _apply_advanced_glassmorphism(self._ctrl_drawer)
             self._close_setup()
             self._refresh_wake_btns()   # operazione rapida: lo stato è stato pre-caricato all'avvio
+            self._refresh_advanced_ctrl_btns()
             self._position_ctrl_drawer()
             self._ctrl_drawer.show()
             self._ctrl_drawer.raise_()
@@ -2244,6 +2400,18 @@ class MainWindow(
             self.write_log("SYS: Pannello schede contatto chiuso.")
             return
 
+        if any(cmd_l == trig for trig in ("/cenerentola", "apri cenerentola", "mostra cenerentola", "apri protocollo cenerentola", "mostra protocollo cenerentola")):
+            self._input.clear()
+            self.write_log(f"Tu: {txt}")
+            self.show_cenerentola_widget()
+            return
+
+        if any(cmd_l == trig for trig in ("chiudi cenerentola", "nascondi cenerentola", "/chiudi_cenerentola")):
+            self._input.clear()
+            self.write_log(f"Tu: {txt}")
+            self.hide_cenerentola_widget()
+            return
+
         # Intercetta tutti i comandi di visualizzazione, elenco e creazione schede del Vault
         if self.process_vault_command(txt):
             self._input.clear()
@@ -2267,6 +2435,36 @@ class MainWindow(
 
         else:
             self._sending_lock = False
+
+    def show_cenerentola_widget(self) -> None:
+        """Apre o porta in primo piano il pannello HUD del Protocollo Cenerentola (thread-safe)."""
+        if threading.current_thread() is not threading.main_thread():
+            QTimer.singleShot(0, self.show_cenerentola_widget)
+            return
+        from ui_components.cenerentola_widget import CenerentolaWidget
+
+        win = getattr(self, "_cenerentola_window", None)
+        if win is None:
+            win = CenerentolaWidget(on_log=self.write_log)
+            self._cenerentola_window = win
+        else:
+            win.reload_config()
+        win.show()
+        win.raise_()
+        win.activateWindow()
+
+    def hide_cenerentola_widget(self) -> None:
+        """Chiude il pannello HUD del Protocollo Cenerentola se aperto (thread-safe)."""
+        if threading.current_thread() is not threading.main_thread():
+            QTimer.singleShot(0, self.hide_cenerentola_widget)
+            return
+        win = getattr(self, "_cenerentola_window", None)
+        if win is not None:
+            try:
+                win.close()
+            except Exception:
+                pass
+            self.write_log("SYS: Pannello Protocollo Cenerentola chiuso.")
 
 
 

@@ -261,3 +261,51 @@ class BackgroundServices:
             except Exception as e:
                 print(f"[ScheduleRunner] ⚠️ Errore tick periodico: {e}")
             await asyncio.sleep(interval)
+
+    async def run_cenerentola_watch(
+        self,
+        ui_log_cb: Callable[[str], None] | None = None,
+        player: Any = None,
+        config_path: Any = None,
+    ) -> None:
+        """Monitora `config/cenerentola.json` e avvia il Protocollo Cenerentola al secondo configurato."""
+        from actions.protocollo_cenerentola import (
+            check_cenerentola_due,
+            run_protocollo_cenerentola,
+        )
+
+        while True:
+            try:
+                is_due, seconds_left = await asyncio.to_thread(
+                    check_cenerentola_due,
+                    config_path=config_path,
+                )
+                if is_due:
+                    if ui_log_cb:
+                        try:
+                            ui_log_cb("SYS: [Cenerentola] Avvio invio auguri WhatsApp...")
+                        except Exception:
+                            pass
+                    report = await asyncio.to_thread(
+                        run_protocollo_cenerentola,
+                        False,
+                        player=player,
+                        config_path=config_path,
+                    )
+                    print(f"[Cenerentola] Esecuzione completata:\n{report}")
+                    if ui_log_cb:
+                        try:
+                            ui_log_cb(f"SYS: [Cenerentola]\n{report}")
+                        except Exception:
+                            pass
+                    sleep_for = 30.0
+                elif seconds_left <= 60.0:
+                    sleep_for = max(0.25, min(0.5, seconds_left))
+                else:
+                    sleep_for = min(30.0, max(1.0, seconds_left - 30.0))
+                await asyncio.sleep(sleep_for)
+            except asyncio.CancelledError:
+                break
+            except Exception as e:
+                print(f"[Cenerentola] ⚠️ Errore watcher: {e}")
+                await asyncio.sleep(30.0)

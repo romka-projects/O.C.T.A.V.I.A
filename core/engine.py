@@ -1823,6 +1823,12 @@ class OctaviaEngine:
                             interval=20.0,
                         )
                     )
+                    tg.create_task(
+                        self.services.run_cenerentola_watch(
+                            ui_log_cb=self._notify_log,
+                            player=self.ui,
+                        )
+                    )
                     if self._dashboard:
                         tg.create_task(self._relay_phone_audio())
 

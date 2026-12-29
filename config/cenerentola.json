@@ -1,0 +1,10 @@
+{
+  "enabled": true,
+  "target_date": "12-31",
+  "target_time": "23:59:58",
+  "messages": {
+    "Francesco": "Buon anno fratello! Che il 2027 porti grandi cose.",
+    "Raffaella": "Buon anno! Ti auguro un 2027 pazzesco.",
+    "Giovanna": "Tantissimi auguri di buon anno!"
+  }
+}

@@ -19,6 +19,7 @@ from ui_components.stratos_chess import (
 )
 from ui_components.stratos_status_panel import StratosStatusPanel
 from ui_components.contact_hud_widget import ContactHUDWidget
+from ui_components.cenerentola_widget import CenerentolaWidget
 from ui_components.hud_frames import (
     ChamferedButton,
     ChamferedPanel,
@@ -45,6 +46,7 @@ __all__ = [
     "ZoneChessBoard",
     "StratosStatusPanel",
     "ContactHUDWidget",
+    "CenerentolaWidget",
     "ChamferedPanel",
     "ChamferedButton",
     "HeaderIconButton",
